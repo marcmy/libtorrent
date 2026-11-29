@@ -22,7 +22,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
            submodules: recursive
            fetch-depth: 1
@@ -30,9 +30,8 @@ jobs:
 
       - name: update package lists
         continue-on-error: true
-        timeout-minutes: 5
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          sudo apt update
 
       - uses: Chocobo1/setup-ccache-action@v1
         with:
@@ -41,22 +40,17 @@ jobs:
           ccache_options: |
             max_size=500M
 
-      - name: install boost and valgrind
+      - name: install boost
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libboost-tools-dev libboost-dev libboost-system-dev valgrind
+          sudo apt install libboost-tools-dev libboost-dev libboost-system-dev
           echo "using gcc ;" >>~/user-config.jam
 
       - name: build benchmark tools
         run: |
           cd tools
-          b2 release warnings-as-errors=on stage_bencher
+          b2 release warnings-as-errors=on stage
 
-      - uses: bencherdev/bencher@v0.6.8
-
-      - name: run benchmarks
-        run: |
-          cd tools
-          python3 run_bencher.py --primary primary.json --details details.json
+      - uses: bencherdev/bencher@v0.6.17
 
       - name: track benchmarks
         run: |
@@ -66,34 +60,20 @@ jobs:
             --key '${{ secrets.BENCHER_API_KEY }}' \
             --branch '${{ github.ref_name }}' \
             --testbed ubuntu-24.04 \
-            --threshold-measure cycles \
-            --threshold-test percentage \
-            --threshold-max-sample-size 8 \
-            --threshold-upper-boundary 0.05 \
+            --threshold-measure latency \
+            --threshold-test t_test \
+            --threshold-max-sample-size 64 \
+            --threshold-upper-boundary 0.99 \
             --thresholds-reset \
             --adapter json \
             --error-on-alert \
             --github-actions '${{ secrets.GITHUB_TOKEN }}' \
-            --file primary.json
-
-      # reporting these to GitHub as well would exceed the size limit of a
-      # GitHub check, and they don't have thresholds
-      - name: upload detailed counters
-        run: |
-          cd tools
-          bencher run \
-            --project libtorrent \
-            --key '${{ secrets.BENCHER_API_KEY }}' \
-            --branch '${{ github.ref_name }}' \
-            --testbed ubuntu-24.04 \
-            --adapter json \
-            --file details.json
+            ./bencher
 
    # compares PR benchmark results against their target branch. Skipped for
-   # forked PRs, since they don't have access to the secrets below.
-   # Regressions never fail the PR: alerts are surfaced via the GitHub
-   # check/PR comment (see --github-actions) but --error-on-alert is
-   # intentionally omitted. A benchmark that's too small does fail it.
+   # forked PRs, since they don't have access to the secrets below. Never
+   # fails the PR: alerts are surfaced via the GitHub check/PR comment (see
+   # --github-actions) but --error-on-alert is intentionally omitted.
    tools-pr:
       name: tools (PR)
       if: >
@@ -107,7 +87,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
            submodules: recursive
            fetch-depth: 1
@@ -115,9 +95,8 @@ jobs:
 
       - name: update package lists
         continue-on-error: true
-        timeout-minutes: 5
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
+          sudo apt update
 
       - uses: Chocobo1/setup-ccache-action@v1
         with:
@@ -126,22 +105,17 @@ jobs:
           ccache_options: |
             max_size=500M
 
-      - name: install boost and valgrind
+      - name: install boost
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libboost-tools-dev libboost-dev libboost-system-dev valgrind
+          sudo apt install libboost-tools-dev libboost-dev libboost-system-dev
           echo "using gcc ;" >>~/user-config.jam
 
       - name: build benchmark tools
         run: |
           cd tools
-          b2 release warnings-as-errors=on stage_bencher
+          b2 release warnings-as-errors=on stage
 
-      - uses: bencherdev/bencher@v0.6.8
-
-      - name: run benchmarks
-        run: |
-          cd tools
-          python3 run_bencher.py --primary primary.json --details details.json
+      - uses: bencherdev/bencher@v0.6.17
 
       - name: track benchmarks
         run: |
@@ -157,17 +131,4 @@ jobs:
             --testbed ubuntu-24.04 \
             --adapter json \
             --github-actions '${{ secrets.GITHUB_TOKEN }}' \
-            --file primary.json
-
-      # the branch was already reset to its start point by the previous step,
-      # resetting it again would discard that step's report
-      - name: upload detailed counters
-        run: |
-          cd tools
-          bencher run \
-            --project libtorrent \
-            --key '${{ secrets.BENCHER_API_KEY }}' \
-            --branch '${{ github.head_ref }}' \
-            --testbed ubuntu-24.04 \
-            --adapter json \
-            --file details.json
+            ./bencher
