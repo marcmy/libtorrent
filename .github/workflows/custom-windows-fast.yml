@@ -12,11 +12,6 @@ on:
   pull_request:
     branches:
       - custom/qbittorrent-2.1
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "bindings/python/**"
-      - ".github/**"
   workflow_dispatch:
 
 permissions:
