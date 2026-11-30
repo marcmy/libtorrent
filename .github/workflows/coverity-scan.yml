@@ -83,6 +83,52 @@ jobs:
           cov-build --dir cov-int cmake --build build-coverity --parallel 2
           test -s cov-int/build-log.txt
 
+      - name: Collect Coverity compiler diagnostics
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          log = Path("cov-int/build-log.txt")
+          if not log.is_file():
+              print("No Coverity capture log available.")
+              raise SystemExit(0)
+
+          report = Path(os.environ["RUNNER_TEMP"]) / "coverity-compiler-diagnostics.txt"
+          pattern = re.compile(r"\b(?:warning|error|fatal|failed|failure|recoverable|exception|unsupported|unrecognized|unconfigured|emitted|compilation units|catastrophic|assertion)\b", re.I)
+          sensitive = re.compile(r"(?:token|password|passwd|secret|credential|authorization|api[_-]?key|cookie|signature|private[_-]?key|https?://[^\s]*\?)", re.I)
+          values = sorted({v for k, v in os.environ.items() if sensitive.search(k) and len(v) >= 8}, key=len, reverse=True)
+          count = omitted = 0
+          with log.open(encoding="utf-8", errors="replace") as source, report.open("w", encoding="utf-8") as output:
+              output.write("Filtered Coverity build-log.txt diagnostics; line numbers refer to the original log.\n")
+              for number, line in enumerate(source, 1):
+                  if not pattern.search(line):
+                      continue
+                  if sensitive.search(line):
+                      omitted += 1
+                      continue
+                  for value in values:
+                      line = line.replace(value, "[REDACTED]")
+                  output.write(f"{number}: {line.rstrip()}\n")
+                  count += 1
+              output.write(f"Matched diagnostic lines: {count}; omitted potentially sensitive lines: {omitted}\n")
+          print(f"Collected {count} diagnostic lines from the internal capture log.")
+          PY
+
+      - name: Retain Coverity compiler diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverity-compiler-diagnostics
+          path: ${{ runner.temp }}/coverity-compiler-diagnostics.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Compress and submit capture
         env:
           COVERITY_SCAN_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
