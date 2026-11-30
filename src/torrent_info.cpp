@@ -358,8 +358,10 @@ namespace {
 	// forward- or backslash to separate directory entries)
 	int path_length(bdecode_node const& p, error_code& ec)
 	{
-		int ret = 0;
 		int const len = p.list_size();
+		// Include separator bytes up front so the limit applies to the
+		// complete path, including its final separator allowance.
+		int ret = len;
 		for (int i = 0; i < len; ++i)
 		{
 			bdecode_node const e = p.list_at(i);
@@ -368,9 +370,15 @@ namespace {
 				ec = errors::torrent_invalid_name;
 				return -1;
 			}
-			ret += e.string_length();
+			int const size = e.string_length();
+			if (size < 0 || size > (std::numeric_limits<int>::max)() - ret)
+			{
+				ec = errors::torrent_invalid_name;
+				return -1;
+			}
+			ret += size;
 		}
-		return ret + len;
+		return ret;
 	}
 
 	bool extract_single_file2(
@@ -549,9 +557,14 @@ namespace {
 					ec = errors::torrent_directory_too_deep;
 					return false;
 				}
-				std::size_t const preallocate = path.size() + std::size_t(path_length(p, ec));
+				int const length = path_length(p, ec);
 				if (ec) return false;
-				path.reserve(preallocate);
+				if (std::size_t(length) > path.max_size() - path.size())
+				{
+					ec = errors::torrent_invalid_name;
+					return false;
+				}
+				path.reserve(path.size() + std::size_t(length));
 
 				for (int i = 0, end(p.list_size()); i < end; ++i)
 				{
