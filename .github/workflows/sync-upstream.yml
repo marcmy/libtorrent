@@ -16,6 +16,10 @@ concurrency:
   group: sync-upstream
   cancel-in-progress: false
 
+env:
+  FORK_BRANCH: custom/qbittorrent-2.1
+  REVIEW_BRANCH: sync/upstream-master
+
 jobs:
   sync-labels:
     name: Sync upstream labels
@@ -61,10 +65,33 @@ jobs:
         with:
           ref: custom/qbittorrent-2.1
           fetch-depth: 0
-          token: ${{ github.token }}
+          # Require the environment credential so review PRs trigger CI.
+          token: ${{ secrets.SYNC_TOKEN }}
           persist-credentials: true
 
+      - name: Check for outstanding sync reviews
+        id: pending
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::SYNC_TOKEN is required for PR-triggered validation."
+            exit 1
+          fi
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          for branch in "$REVIEW_BRANCH" upstream-sync; do
+            number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+            if [[ -n "$number" ]]; then
+              echo "Sync PR #$number already awaits review; leaving it untouched."
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+
       - name: Fetch upstream libtorrent RC_2_1
+        if: steps.pending.outputs.exists != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -72,6 +99,7 @@ jobs:
           git fetch --prune --no-tags source RC_2_1
 
       - name: Merge upstream while preserving fork workflows
+        if: steps.pending.outputs.exists != 'true'
         id: sync
         shell: bash
         env:
@@ -81,6 +109,7 @@ jobs:
 
           source_sha="$(git rev-parse source/RC_2_1)"
           original_head="$(git rev-parse HEAD)"
+          echo "base_sha=$original_head" >> "$GITHUB_OUTPUT"
 
           if git merge-base --is-ancestor source/RC_2_1 HEAD; then
             echo "custom/qbittorrent-2.1 already contains current upstream RC_2_1."
@@ -185,18 +214,59 @@ jobs:
               --min-severity medium --min-confidence high --no-progress "$audit_dir/source"
             echo "Security audit passed for $candidate"
           )
-            git push origin "$candidate:refs/heads/custom/qbittorrent-2.1"
+            git diff --quiet "$original_head" "$candidate" -- .github/workflows || {
+              echo "::error::Candidate changes fork-owned workflows."
+              exit 1
+            }
+            echo "audited_sha=$candidate" >> "$GITHUB_OUTPUT"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Open audited sync pull request
+        if: steps.sync.outputs.changed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          BASE_SHA: ${{ steps.sync.outputs.base_sha }}
+          AUDITED_SHA: ${{ steps.sync.outputs.audited_sha }}
+        run: |
+          set -euo pipefail
+          # Publish only the audited commit; never rewrite a pending review.
+          [[ "$AUDITED_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$AUDITED_SHA" ]]
+          git merge-base --is-ancestor "$BASE_SHA" "$AUDITED_SHA"
+          remote_base="$(git ls-remote --exit-code origin "refs/heads/$FORK_BRANCH" | cut -f1)"
+          if [[ "$remote_base" != "$BASE_SHA" ]]; then
+            echo "::error::Fork branch advanced during synchronization; retry from the new base."
+            exit 1
+          fi
+          for branch in "$REVIEW_BRANCH" upstream-sync; do
+            number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+            if [[ -n "$number" ]]; then
+              echo "::error::A sync review opened while preparing this candidate."
+              exit 1
+            fi
+          done
+          remote_review="$(git ls-remote origin "refs/heads/$REVIEW_BRANCH" | cut -f1)"
+          if [[ -n "$remote_review" && "$remote_review" != "$AUDITED_SHA" ]]; then
+            echo "::error::Existing sync review branch differs; inspect before retrying."
+            exit 1
+          fi
+          git push origin "$AUDITED_SHA:refs/heads/$REVIEW_BRANCH"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$FORK_BRANCH" --head "$REVIEW_BRANCH" \
+            --title "Sync upstream master" \
+            --body "Audited upstream merge candidate. Wait for applicable CI, then use Create a merge commit (not squash or rebase) to retain upstream ancestry."
+          published="$(gh pr view "$REVIEW_BRANCH" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+          [[ "$published" == "$AUDITED_SHA" ]]
+
       - name: Open conflict pull request
         if: steps.sync.outputs.conflict == 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
           GH_REPO: ${{ github.repository }}
           FORK_BRANCH: custom/qbittorrent-2.1
           BASE_SHA: ${{ steps.sync.outputs.base_sha }}
@@ -221,6 +291,7 @@ jobs:
   dispatch-qbittorrent:
     name: Trigger qBittorrent upstream sync
     needs: sync
+    if: needs.sync.outputs.changed == 'false' && github.event_name != 'push'
     runs-on: ubuntu-latest
     environment: qbittorrent-sync
     permissions: {}
