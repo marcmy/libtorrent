@@ -25,6 +25,15 @@ jobs:
     env:
       COVERITY_PROJECT: marcmy/libtorrent
     steps:
+      - name: Check Coverity project ID
+        env:
+          COVERITY_SCAN_PROJECT_ID: ${{ vars.COVERITY_SCAN_PROJECT_ID }}
+        run: |
+          if [[ ! "$COVERITY_SCAN_PROJECT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Set COVERITY_SCAN_PROJECT_ID repository variable first."
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,16 +87,33 @@ jobs:
         env:
           COVERITY_SCAN_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
           COVERITY_SCAN_EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
+          COVERITY_SCAN_PROJECT_ID: ${{ vars.COVERITY_SCAN_PROJECT_ID }}
         run: |
           set -euo pipefail
+          if [[ ! "$COVERITY_SCAN_PROJECT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Set COVERITY_SCAN_PROJECT_ID to the numeric Coverity project ID."
+            exit 1
+          fi
           archive="$RUNNER_TEMP/libtorrent-coverity.tar.xz"
           XZ_OPT="-6 -T2" tar -cJf "$archive" cov-int
           echo "Archive bytes: $(stat -c%s "$archive")"
-          curl --fail-with-body --silent --show-error \
-            --form-string "token=$COVERITY_SCAN_TOKEN" \
-            --form-string "email=$COVERITY_SCAN_EMAIL" \
-            --form-string "project=$COVERITY_PROJECT" \
-            --form "file=@$archive" \
-            --form-string "version=$(git rev-parse --short=12 HEAD)" \
-            --form-string "description=custom/qbittorrent-2.1 Linux WebTorrent" \
-            https://scan.coverity.com/builds
+          api="https://scan.coverity.com/projects/$COVERITY_SCAN_PROJECT_ID/builds"
+          response="$RUNNER_TEMP/coverity-init.json"
+          trap 'rm -f "$response"' EXIT
+          curl --fail --silent --show-error \
+            --data-urlencode "version=$(git rev-parse --short=12 HEAD)" \
+            --data-urlencode "description=custom/qbittorrent-2.1 Linux WebTorrent" \
+            --data-urlencode "email=$COVERITY_SCAN_EMAIL" \
+            --data-urlencode "token=$COVERITY_SCAN_TOKEN" \
+            --data-urlencode "file_name=$(basename "$archive")" \
+            --output "$response" "$api/init"
+          upload_url=$(jq -er '.url | select(type == "string" and startswith("https://"))' "$response")
+          echo "::add-mask::$upload_url"
+          build_id=$(jq -er '.build_id | tostring | select(test("^[0-9]+$"))' "$response")
+          curl --fail --silent --show-error --request PUT \
+            --header 'Content-Type: application/json' \
+            --upload-file "$archive" --output /dev/null "$upload_url"
+          curl --fail --silent --show-error --request PUT \
+            --data-urlencode "token=$COVERITY_SCAN_TOKEN" \
+            --output /dev/null "$api/$build_id/enqueue"
+          echo "Coverity build $build_id enqueued for analysis."
