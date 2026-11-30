@@ -226,22 +226,67 @@ jobs:
             {"libtorrent_sha":"${{ github.sha }}","libtorrent_changed":"true"}
 
   dispatch-qbittorrent-pr:
-    name: Trigger qBittorrent PR validation
+    name: Validate qBittorrent compatibility
     if: >-
       github.event_name == 'pull_request' &&
       needs.build.result == 'success' &&
       github.event.pull_request.head.repo.full_name == github.repository
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     environment: qbittorrent-sync
     permissions: {}
 
     steps:
-      - name: Dispatch exact libtorrent PR revision
-        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
-        with:
-          token: ${{ secrets.QBITTORRENT_SYNC_TOKEN }}
-          repository: marcmy/qBittorrent
-          event-type: libtorrent-pr-build
-          client-payload: >-
-            {"libtorrent_sha":"${{ github.event.pull_request.head.sha }}","libtorrent_changed":"true"}
+      - name: Build and test qBittorrent against exact libtorrent PR revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.QBITTORRENT_SYNC_TOKEN }}
+          LIBTORRENT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$LIBTORRENT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          repo=marcmy/qBittorrent
+          branch=custom/master
+          workflow=ci_windows.yaml
+          api_version='X-GitHub-Api-Version: 2026-03-10'
+          qbt_sha="$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)"
+          [[ "$qbt_sha" =~ ^[0-9a-f]{40}$ ]]
+          workflow_id="$(gh api "repos/$repo/actions/workflows/$workflow" --jq .id)"
+          [[ "$workflow_id" =~ ^[0-9]+$ ]]
+
+          # The dispatch response identifies the exact run; do not search for
+          # the newest build or accept an unrelated successful run.
+          payload="$(jq -n --arg ref "$branch" --arg qbt "$qbt_sha" --arg lt "$LIBTORRENT_SHA" '
+            {ref:$ref,inputs:{qbittorrent_ref:$qbt,libtorrent_ref:$lt,publish_to_scoop:"false"}}')"
+          run_id="$(printf '%s' "$payload" | gh api -H "$api_version" --method POST \
+            "repos/$repo/actions/workflows/$workflow/dispatches" --input - --jq .workflow_run_id)"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "Compatibility run: https://github.com/$repo/actions/runs/$run_id"
+          echo "qBittorrent: $qbt_sha; libtorrent: $LIBTORRENT_SHA"
+
+          for ((attempt=0; attempt<240; attempt++)); do
+            run="$(gh api "repos/$repo/actions/runs/$run_id")"
+            jq -e --arg sha "$qbt_sha" --arg branch "$branch" --arg repo "$repo" \
+              --argjson workflow "$workflow_id" --argjson id "$run_id" '
+              .id == $id and .workflow_id == $workflow and
+              .repository.full_name == $repo and .event == "workflow_dispatch" and
+              .head_branch == $branch and .head_sha == $sha and .run_attempt == 1
+              ' <<< "$run" >/dev/null
+
+            if [[ "$(jq -r .status <<< "$run")" == completed ]]; then
+              [[ "$(jq -r .conclusion <<< "$run")" == success ]]
+              jobs="$(gh api "repos/$repo/actions/runs/$run_id/attempts/1/jobs?per_page=100")"
+              jq -e --arg name "Build (marcmy/libtorrent $LIBTORRENT_SHA, x64)" '
+                ([.jobs[] | select(.name == $name)] | length == 1) and
+                any(.jobs[]; .name == $name and .status == "completed" and .conclusion == "success") and
+                any(.jobs[]; .name == "Trigger scoop-bucket Excavator" and .conclusion == "skipped")
+                ' <<< "$jobs" >/dev/null
+              [[ "$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" == "$qbt_sha" ]]
+              echo "Compatibility passed; production publication was skipped."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Timed out waiting for the exact qBittorrent compatibility run."
+          exit 1
