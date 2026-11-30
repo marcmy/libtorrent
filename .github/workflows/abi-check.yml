@@ -27,7 +27,7 @@ jobs:
       - name: pick baseline tag
         id: config
         run: |
-          case "${{ github.base_ref }}" in
+          case "$GITHUB_BASE_REF" in
             RC_2_1) echo "baseline=v2.1.0" >>"$GITHUB_OUTPUT" ;;
           esac
 
@@ -115,19 +115,23 @@ jobs:
 
       - name: prepare comment
         if: always() && steps.config.outputs.baseline != ''
+        env:
+          BASELINE: ${{ steps.config.outputs.baseline }}
+          ABIDIFF_EXIT_CODE: ${{ steps.abidiff.outputs.exit_code }}
+          ABIDIFF_INCOMPATIBLE: ${{ steps.abidiff.outputs.incompatible }}
         run: |
           {
             echo '<!-- abi-check -->'
-            echo "## ABI check against \`${{ steps.config.outputs.baseline }}\`"
+            echo "## ABI check against \`$BASELINE\`"
             echo
             if [ ! -f abidiff.txt ]; then
               echo 'The baseline or PR build failed before abidiff could run -- see the workflow run for details.'
-            elif [ "${{ steps.abidiff.outputs.exit_code }}" = "0" ]; then
+            elif [ "$ABIDIFF_EXIT_CODE" = "0" ]; then
               echo 'ABI appear backwards compatible.'
-            elif [ "${{ steps.abidiff.outputs.incompatible }}" = "true" ]; then
-              echo "**Incompatible ABI changes detected** (abidiff exit code ${{ steps.abidiff.outputs.exit_code }}). This is not allowed on \`${{ github.base_ref }}\` -- see CLAUDE.md."
+            elif [ "$ABIDIFF_INCOMPATIBLE" = "true" ]; then
+              echo "**Incompatible ABI changes detected** (abidiff exit code $ABIDIFF_EXIT_CODE). This is not allowed on \`$GITHUB_BASE_REF\` -- see CLAUDE.md."
             else
-              echo "ABI additions detected (abidiff exit code ${{ steps.abidiff.outputs.exit_code }}), but they appear backwards compatible."
+              echo "ABI additions detected (abidiff exit code $ABIDIFF_EXIT_CODE), but they appear backwards compatible."
             fi
             echo
             if [ -f abidiff.txt ]; then

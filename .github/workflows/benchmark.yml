@@ -53,12 +53,15 @@ jobs:
       - uses: bencherdev/bencher@v0.6.17
 
       - name: track benchmarks
+        env:
+          BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+          BENCHMARK_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd tools
           bencher run \
             --project libtorrent \
-            --key '${{ secrets.BENCHER_API_KEY }}' \
-            --branch '${{ github.ref_name }}' \
+            --key "$BENCHER_API_KEY" \
+            --branch "$GITHUB_REF_NAME" \
             --testbed ubuntu-24.04 \
             --threshold-measure latency \
             --threshold-test t_test \
@@ -67,7 +70,7 @@ jobs:
             --thresholds-reset \
             --adapter json \
             --error-on-alert \
-            --github-actions '${{ secrets.GITHUB_TOKEN }}' \
+            --github-actions "$BENCHMARK_GITHUB_TOKEN" \
             ./bencher
 
    # compares PR benchmark results against their target branch. Skipped for
@@ -118,17 +121,21 @@ jobs:
       - uses: bencherdev/bencher@v0.6.17
 
       - name: track benchmarks
+        env:
+          BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+          BENCHMARK_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BENCHMARK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           cd tools
           bencher run \
             --project libtorrent \
-            --key '${{ secrets.BENCHER_API_KEY }}' \
-            --branch '${{ github.head_ref }}' \
-            --start-point '${{ github.base_ref }}' \
-            --start-point-hash '${{ github.event.pull_request.base.sha }}' \
+            --key "$BENCHER_API_KEY" \
+            --branch "$GITHUB_HEAD_REF" \
+            --start-point "$GITHUB_BASE_REF" \
+            --start-point-hash "$BENCHMARK_BASE_SHA" \
             --start-point-clone-thresholds \
             --start-point-reset \
             --testbed ubuntu-24.04 \
             --adapter json \
-            --github-actions '${{ secrets.GITHUB_TOKEN }}' \
+            --github-actions "$BENCHMARK_GITHUB_TOKEN" \
             ./bencher
