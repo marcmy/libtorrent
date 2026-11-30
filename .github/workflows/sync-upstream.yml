@@ -1,13 +1,6 @@
 name: Sync upstream chain
 
 on:
-  push:
-    branches:
-      - custom/qbittorrent-2.1
-    paths:
-      - .github/workflows/sync-upstream.yml
-  schedule:
-    - cron: '17 */6 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -17,13 +10,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FORK_BRANCH: custom/qbittorrent-2.1
-  REVIEW_BRANCH: sync/upstream-master
+  FORK_BRANCH: maintenance/sync-pilot-base
+  REVIEW_BRANCH: maintenance/sync-pilot-review
 
 jobs:
   sync-labels:
     name: Sync upstream labels
-    if: github.repository == 'marcmy/libtorrent'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -63,7 +56,7 @@ jobs:
       - name: Check out custom libtorrent branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: custom/qbittorrent-2.1
+          ref: maintenance/sync-pilot-base
           fetch-depth: 0
           # Require the environment credential so review PRs trigger CI.
           token: ${{ secrets.SYNC_TOKEN }}
@@ -95,8 +88,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add source https://github.com/arvidn/libtorrent.git
-          git fetch --prune --no-tags source RC_2_1
+          git remote add source https://github.com/marcmy/libtorrent.git
+          git fetch --prune --no-tags source maintenance/sync-pilot-upstream
 
       - name: Merge upstream while preserving fork workflows
         if: steps.pending.outputs.exists != 'true'
@@ -107,16 +100,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          source_sha="$(git rev-parse source/RC_2_1)"
+          source_sha="$(git rev-parse source/maintenance/sync-pilot-upstream)"
           original_head="$(git rev-parse HEAD)"
           echo "base_sha=$original_head" >> "$GITHUB_OUTPUT"
 
-          if git merge-base --is-ancestor source/RC_2_1 HEAD; then
+          if git merge-base --is-ancestor source/maintenance/sync-pilot-upstream HEAD; then
             echo "custom/qbittorrent-2.1 already contains current upstream RC_2_1."
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             merge_status=0
-            git merge --no-commit --no-ff source/RC_2_1 || merge_status=$?
+            git merge --no-commit --no-ff source/maintenance/sync-pilot-upstream || merge_status=$?
 
             # Replace the entire workflow directory with the exact tree from
             # the fork before the merge. This prevents upstream workflow-file
@@ -270,10 +263,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FORK_BRANCH: custom/qbittorrent-2.1
           BASE_SHA: ${{ steps.sync.outputs.base_sha }}
-          UPSTREAM_REF: source/RC_2_1
+          UPSTREAM_REF: source/maintenance/sync-pilot-upstream
           UPSTREAM_NAME: arvidn/libtorrent@RC_2_1
           KEEP_FORK_PATHS: .github/workflows tools/checking_benchmark.cpp
-        run: bash .github/scripts/sync-conflict-pr.sh
+        run: exit 1
 
       - name: Summarize libtorrent sync
         env:
@@ -291,7 +284,7 @@ jobs:
   dispatch-qbittorrent:
     name: Trigger qBittorrent upstream sync
     needs: sync
-    if: needs.sync.outputs.changed == 'false' && github.event_name != 'push'
+    if: false
     runs-on: ubuntu-latest
     environment: qbittorrent-sync
     permissions: {}
