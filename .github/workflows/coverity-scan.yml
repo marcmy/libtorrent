@@ -1,0 +1,119 @@
+name: Coverity Scan
+
+on:
+  schedule:
+    - cron: '53 4 * * 1' # Weekly, UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: coverity-scan
+  cancel-in-progress: false
+
+jobs:
+  coverity_scan:
+    name: Scan
+    if: github.repository == 'marcmy/libtorrent' && github.ref == 'refs/heads/custom/qbittorrent-2.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment:
+      name: coverity-scan
+      deployment: false
+    permissions:
+      contents: read
+    env:
+      COVERITY_PROJECT: marcmy/libtorrent
+    steps:
+      - name: Check Coverity project ID
+        env:
+          COVERITY_SCAN_PROJECT_ID: ${{ vars.COVERITY_SCAN_PROJECT_ID }}
+        run: |
+          if [[ ! "$COVERITY_SCAN_PROJECT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Set COVERITY_SCAN_PROJECT_ID repository variable first."
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libboost-dev libboost-system-dev libboost-json-dev libssl-dev pkg-config xz-utils
+
+      - name: Configure libtorrent
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          cmake -S . -B build-coverity -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_STANDARD=20 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -Dwebtorrent=ON \
+            -Ddeprecated-functions=OFF
+
+      - name: Download Coverity Build Tool
+        env:
+          COVERITY_SCAN_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+          COVERITY_SCAN_EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$COVERITY_SCAN_TOKEN" || -z "$COVERITY_SCAN_EMAIL" ]]; then
+            echo "::error::Configure both Coverity secrets first."
+            exit 1
+          fi
+          curl --fail --location --silent --show-error --retry 3 \
+            --data-urlencode "token=$COVERITY_SCAN_TOKEN" \
+            --data-urlencode "project=$COVERITY_PROJECT" \
+            --output "$RUNNER_TEMP/coverity_tool.tgz" \
+            https://scan.coverity.com/download/cxx/linux64
+          mkdir -p "$RUNNER_TEMP/coverity"
+          tar -xf "$RUNNER_TEMP/coverity_tool.tgz" -C "$RUNNER_TEMP/coverity" --strip-components 1
+
+      - name: Capture libtorrent build
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/coverity/bin:$PATH"
+          cov-configure --gcc
+          cov-build --dir cov-int cmake --build build-coverity --parallel 2
+          test -s cov-int/build-log.txt
+
+      - name: Compress and submit capture
+        env:
+          COVERITY_SCAN_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+          COVERITY_SCAN_EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
+          COVERITY_SCAN_PROJECT_ID: ${{ vars.COVERITY_SCAN_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$COVERITY_SCAN_PROJECT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Set COVERITY_SCAN_PROJECT_ID to the numeric Coverity project ID."
+            exit 1
+          fi
+          archive="$RUNNER_TEMP/libtorrent-coverity.tar.xz"
+          XZ_OPT="-6 -T2" tar -cJf "$archive" cov-int
+          echo "Archive bytes: $(stat -c%s "$archive")"
+          api="https://scan.coverity.com/projects/$COVERITY_SCAN_PROJECT_ID/builds"
+          response="$RUNNER_TEMP/coverity-init.json"
+          trap 'rm -f "$response"' EXIT
+          curl --fail --silent --show-error \
+            --data-urlencode "version=$(git rev-parse --short=12 HEAD)" \
+            --data-urlencode "description=custom/qbittorrent-2.1 Linux WebTorrent" \
+            --data-urlencode "email=$COVERITY_SCAN_EMAIL" \
+            --data-urlencode "token=$COVERITY_SCAN_TOKEN" \
+            --data-urlencode "file_name=$(basename "$archive")" \
+            --output "$response" "$api/init"
+          upload_url=$(jq -er '.url | select(type == "string" and startswith("https://"))' "$response")
+          echo "::add-mask::$upload_url"
+          build_id=$(jq -er '.build_id | tostring | select(test("^[0-9]+$"))' "$response")
+          curl --fail --silent --show-error --request PUT \
+            --header 'Content-Type: application/json' \
+            --upload-file "$archive" --output /dev/null "$upload_url"
+          curl --fail --silent --show-error --request PUT \
+            --data-urlencode "token=$COVERITY_SCAN_TOKEN" \
+            --output /dev/null "$api/$build_id/enqueue"
+          echo "Coverity build $build_id enqueued for analysis."
