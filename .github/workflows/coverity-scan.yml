@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '53 4 * * 1' # Weekly, UTC
   workflow_dispatch:
+    inputs:
+      diagnostic_only:
+        description: 'Capture and retain diagnostics without submitting to Coverity'
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -130,6 +135,7 @@ jobs:
           retention-days: 7
 
       - name: Compress and submit capture
+        if: ${{ !inputs.diagnostic_only }}
         env:
           COVERITY_SCAN_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
           COVERITY_SCAN_EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
@@ -153,6 +159,14 @@ jobs:
             --data-urlencode "token=$COVERITY_SCAN_TOKEN" \
             --data-urlencode "file_name=$(basename "$archive")" \
             --output "$response" "$api/init"
+          if ! jq -e 'type == "object"' "$response" >/dev/null 2>&1; then
+            if grep -Eiq 'quota|limit|too many|maximum number' "$response"; then
+              echo "::error::Coverity declined submission: response indicates a possible quota or submission limit."
+            else
+              echo "::error::Coverity initialization returned invalid JSON; response omitted to protect credentials."
+            fi
+            exit 1
+          fi
           upload_url=$(jq -er '.url | select(type == "string" and startswith("https://"))' "$response")
           echo "::add-mask::$upload_url"
           build_id=$(jq -er '.build_id | tostring | select(test("^[0-9]+$"))' "$response")
