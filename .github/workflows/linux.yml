@@ -14,20 +14,20 @@ jobs:
    pre-commit:
       runs-on: ubuntu-latest
       steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
            fetch-depth: 2
            filter: tree:0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
            python-version: "3.x"
 
       - name: install clang-format-18
         run: sudo apt-get update && sudo apt-get install -y clang-format-18
 
-      - uses: j178/prek-action@v2
+      - uses: j178/prek-action@5337cb91e0fa35a7ff31b9ca345126d8bbbcdf16 # v2.0.6
 
       - name: clang-format check (changed lines vs PR base)
         if: github.event_name == 'pull_request'
@@ -52,7 +52,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: true
            fetch-depth: 1
@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-build-${{ github.base_ref || github.ref_name }}-${{ matrix.std.version }}-${{ matrix.config }}
@@ -114,7 +114,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
            fetch-depth: 1
@@ -125,7 +125,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-cmake-${{ github.base_ref }}
@@ -165,7 +165,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
            fetch-depth: 1
@@ -176,7 +176,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-fuzzers-${{ github.base_ref }}
@@ -206,7 +206,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
            fetch-depth: 1
@@ -217,7 +217,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-check-headers-${{ github.base_ref }}
@@ -252,7 +252,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
            fetch-depth: 1
@@ -263,7 +263,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-tests-${{ matrix.config }}-${{ github.base_ref }}
@@ -310,7 +310,7 @@ jobs:
       - name: run tests (flaky)
         env:
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.asan.suppressions
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
         with:
           timeout_minutes: 90
           retry_wait_seconds: 4
@@ -325,7 +325,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
            fetch-depth: 1
@@ -336,7 +336,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-tests-32bit-${{ github.base_ref }}
@@ -376,7 +376,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: true
            fetch-depth: 1
@@ -387,7 +387,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-simulations-${{ github.base_ref }}
@@ -423,7 +423,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: true
            fetch-depth: 1
@@ -434,7 +434,7 @@ jobs:
         run: |
           sudo apt update
 
-      - uses: Chocobo1/setup-ccache-action@v1
+      - uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           update_packager_index: false
           override_cache_key: ccache-linux-disk-stress-${{ matrix.config }}-${{ github.base_ref }}
