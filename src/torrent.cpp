@@ -2581,7 +2581,11 @@ aux::vector<download_priority_t, piece_index_t> file_to_piece_prio(
 
 		// An explicit recheck replaces retained resume state with a full check.
 		// Prevent clear_error() from scheduling a resume-data retry as well.
-		if (m_add_torrent_params && has_error()) m_add_torrent_params.reset();
+		// Only an initialized torrent can take that retry path. For one that
+		// isn't, clear_error() calls init() instead, which dereferences
+		// m_add_torrent_params, so it must be kept.
+		if (m_add_torrent_params && has_error() && m_torrent_initialized)
+			m_add_torrent_params.reset();
 		clear_error();
 
 		disconnect_all(errors::stopping_torrent, operation_t::bittorrent);
@@ -11180,7 +11184,10 @@ namespace {
 		}
 #endif // TORRENT_DEBUG_STREAMING
 
-		if (!m_time_critical_pieces.empty() && !upload_mode())
+		// request_time_critical_pieces() needs the piece picker. It may be gone
+		// (e.g. handle_inconsistent_hashes() drops it while deadlines are still
+		// set); it's recreated on demand, and the deadlines are served then
+		if (!m_time_critical_pieces.empty() && !upload_mode() && has_picker())
 		{
 			request_time_critical_pieces();
 		}

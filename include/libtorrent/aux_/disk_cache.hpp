@@ -363,48 +363,46 @@ struct TORRENT_EXTRA_EXPORT disk_cache
 	template <typename Fun>
 	sha256_hash hash2(piece_location const loc, int const block_idx, Fun f) const
 	{
-		std::unique_lock<std::mutex> l(m_mutex);
-
-		INVARIANT_CHECK;
-
-		auto& view = m_pieces.template get<0>();
-		auto i = view.find(loc);
-		if (i == view.end())
+		// the invariant check runs again when this scope ends, so it must end
+		// with m_mutex held. f() reads from disk and is called after it, without
+		// the lock
 		{
-			l.unlock();
-			return f();
-		}
+			std::unique_lock<std::mutex> l(m_mutex);
 
-		// Another thread may be hashing this piece right now. In this case we
-		// need to wait
-		// TODO: there may be a better way to solve this, maybe hang the job on
-		// the piece and try later. But it's a big change to do so
-		while (i->flags & cached_piece_entry::hashing_flag)
-		{
-			l.unlock();
-			std::this_thread::yield();
-			l.lock();
+			INVARIANT_CHECK;
 
-			i = view.find(loc);
-			if (i == view.end())
+			auto& view = m_pieces.template get<0>();
+			auto i = view.find(loc);
+
+			// Another thread may be hashing this piece right now. In this case we
+			// need to wait
+			// TODO: there may be a better way to solve this, maybe hang the job on
+			// the piece and try later. But it's a big change to do so
+			while (i != view.end() && (i->flags & cached_piece_entry::hashing_flag))
 			{
 				l.unlock();
-				return f();
+				std::this_thread::yield();
+				l.lock();
+
+				i = view.find(loc);
+			}
+
+			if (i != view.end())
+			{
+				auto const& cbe = i->blocks[block_idx];
+				// independent of hasher_cursor: any v2 block may be hashed in any
+				// order. Precomputed v2 hashes live on pread_storage and are
+				// consulted by the caller before reaching here.
+				if (cbe.data())
+				{
+					int const blk_size = std::min(default_block_size
+						, i->piece_size2 - block_idx * default_block_size);
+					hasher256 h;
+					h.update(cbe.buf(blk_size));
+					return h.final();
+				}
 			}
 		}
-		auto const& cbe = i->blocks[block_idx];
-		// independent of hasher_cursor: any v2 block may be hashed in any
-		// order. Precomputed v2 hashes live on pread_storage and are
-		// consulted by the caller before reaching here.
-		if (cbe.data())
-		{
-			int const blk_size = std::min(default_block_size
-				, i->piece_size2 - block_idx * default_block_size);
-			hasher256 h;
-			h.update(cbe.buf(blk_size));
-			return h.final();
-		}
-		l.unlock();
 		return f();
 	}
 
