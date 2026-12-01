@@ -18,6 +18,7 @@ Status values:
 |-----|----------|-----|
 | 1690198 | `src/alert.cpp` `file_prio_alert` | `op` initialized to `operation_t::unknown` |
 | 1690021 | `src/alert.cpp` `oversized_file_alert` | `reserved` initialized to 0 |
+| 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardening: reuse the pool chosen under `m_job_mutex` instead of re-reading the queued job after unlocking (matches `pread_disk_io::queue_job`). Not a live use-after-free: jobs are only freed on the network thread, where `add_job` runs. |
 
 ## Third-party (exclude, do not patch)
 
@@ -69,10 +70,22 @@ a specific report looks suspicious.
   1689924 1689939 1689980 1689995 1690008 1690016 1690068 1690122 1690126
   1690131 1690176 1690298 1690319 1690345 1690407
 
+## Data races (reviewed 2026-12-01)
+
+First-party reports only; the rest are in `deps/libdatachannel` (usrsctp,
+libjuice) or Boost.Asio / libstdc++ headers.
+
+| CID | Location | Verdict |
+|-----|----------|---------|
+| 1690185 | `include/libtorrent/aux_/disk_cache.hpp` `buffer_level` | False positive. Documented as requiring `m_mutex`; every caller in `disk_cache.cpp` holds it (the `flush_to_disk` `scope_end` asserts `l.owns_lock()`). |
+| 1690200 | `src/disk_cache.cpp` `kick_hasher` | False positive. Hashes outside the lock by design: `hashing_flag` gives the hasher exclusive ownership of `ph` and `hasher_cursor`, and the block pointers are snapshotted under the lock (see `.claude/rules/disk-cache.md`). |
+| 1690110 | `src/disk_cache.cpp` `flush_to_disk` | False positive. Same protocol with `flushing_flag`: the job snapshot is taken under the mutex and the write runs unlocked. |
+| 1690064 | `src/disk_cache.cpp` `kick_pending_hashers` | False positive. Counters are modified with `m_mutex` held. |
+| 1690140 | `src/mmap_disk_io.cpp` `add_fence_job` | False positive. Lock-free `m_abort` read is documented: only written on the network thread, which is where `add_fence_job` runs. |
+| 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardened (see Fixed). |
+
 ## Not yet reviewed
 
-The remaining first-party Medium/Low findings (null-dereference, data race,
+The remaining first-party Medium/Low findings (null-dereference,
 unchecked library return, uninitialized field and performance reports in
-`src/` and `include/`) have not been triaged. The data-race reports in the
-disk I/O backends are high-risk area per `AGENTS.md` and need focused review
-with tests rather than drive-by fixes.
+`src/` and `include/`) have not been triaged.
