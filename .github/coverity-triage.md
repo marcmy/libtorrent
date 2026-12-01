@@ -90,6 +90,11 @@ reports are in Boost/libstdc++ headers and `deps/`.
 No first-party reports. The two are in Boost.JSON
 (`monotonic_resource.ipp`) and `deps/libdatachannel` (libjuice).
 
+## Resource leak (reviewed 2026-12-01)
+
+No first-party reports. All three are in libstdc++ (`<future>`) and Boost
+headers.
+
 ## Not yet reviewed
 
 The remaining first-party Medium/Low findings (null-dereference,
