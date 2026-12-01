@@ -15,7 +15,7 @@ Status values:
 ## Fixed
 
 | CID | Location | Fix |
-|-----|----------|-----|
+| --- | --- | --- |
 | 1690198 | `src/alert.cpp` `file_prio_alert` | `op` initialized to `operation_t::unknown` |
 | 1690021 | `src/alert.cpp` `oversized_file_alert` | `reserved` initialized to 0 |
 | 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardening: reuse the pool chosen under `m_job_mutex` instead of re-reading the queued job after unlocking (matches `pread_disk_io::queue_job`). Not a live use-after-free: jobs are only freed on the network thread, where `add_job` runs. |
@@ -33,7 +33,7 @@ system headers in the Coverity project settings instead of triaging these.
 ## False positives (read and confirmed)
 
 | CID | Location | Reason |
-|-----|----------|--------|
+| --- | --- | --- |
 | 1690430 | `src/escape_string.cpp` `base64decode_i2p` | `find_last_not_of() + 1` wrapping `npos` to 0 is intentional and commented: an all-padding string yields an empty payload. |
 | 1690299 | `src/torrent.cpp` `on_proxy_name_lookup` | `port` from `parse_url_components()` is replaced by a scheme default when it is -1, and the error path returns before it is used. |
 | 1689859, 1690028 | `src/file_pool_impl.cpp` `open_file` | `wait_open_entry` members are class types (`FileHandle`, `storage_error`) that default-construct; the wait loop only reads them after a notifier sets one. |
@@ -76,7 +76,7 @@ First-party reports only; the rest are in `deps/libdatachannel` (usrsctp,
 libjuice) or Boost.Asio / libstdc++ headers.
 
 | CID | Location | Verdict |
-|-----|----------|---------|
+| --- | --- | --- |
 | 1690185 | `include/libtorrent/aux_/disk_cache.hpp` `buffer_level` | False positive. Documented as requiring `m_mutex`; every caller in `disk_cache.cpp` holds it (the `flush_to_disk` `scope_end` asserts `l.owns_lock()`). |
 | 1690200 | `src/disk_cache.cpp` `kick_hasher` | False positive. Hashes outside the lock by design: `hashing_flag` gives the hasher exclusive ownership of `ph` and `hasher_cursor`, and the block pointers are snapshotted under the lock (see `.claude/rules/disk-cache.md`). |
 | 1690110 | `src/disk_cache.cpp` `flush_to_disk` | False positive. Same protocol with `flushing_flag`: the job snapshot is taken under the mutex and the write runs unlocked. |
