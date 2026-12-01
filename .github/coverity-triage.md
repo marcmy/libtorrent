@@ -85,6 +85,11 @@ reports are in Boost/libstdc++ headers and `deps/`.
 | 1690176 | `src/kademlia/rpc_manager.cpp` `~rpc_manager` | Allocation only. |
 | 1689939, 1690407 | `include/libtorrent/aux_/scope_end.hpp` `~scope_end_impl` | Whatever the stored callback throws. All 21 uses were checked: they adjust counters, relock a mutex, restore saved state, re-arm an Asio `async_receive_from`, or update the cache. Beyond allocation, only `std::mutex::lock` and Asio async-operation setup can throw, and those fail only on resource exhaustion. |
 
+## Out-of-bounds (reviewed 2026-12-01)
+
+No first-party reports. The two are in Boost.JSON
+(`monotonic_resource.ipp`) and `deps/libdatachannel` (libjuice).
+
 ## Not yet reviewed
 
 The remaining first-party Medium/Low findings (null-dereference,
