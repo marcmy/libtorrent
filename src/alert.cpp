@@ -3251,6 +3251,7 @@ namespace {
 
 	file_prio_alert::file_prio_alert(aux::stack_allocator& a, torrent_handle h)
 		: torrent_alert(a, std::move(h))
+		, op(operation_t::unknown)
 	{}
 
 	std::string file_prio_alert::message() const
@@ -3264,6 +3265,7 @@ namespace {
 
 	oversized_file_alert::oversized_file_alert(aux::stack_allocator& a, torrent_handle h)
 		: torrent_alert(a, std::move(h))
+		, reserved(0)
 	{}
 
 	std::string oversized_file_alert::message() const
