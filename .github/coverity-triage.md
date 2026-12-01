@@ -62,49 +62,28 @@ a specific report looks suspicious.
   1690089 1690097 1690138 1690172 1690193 1690214 1690218 1690228 1690231
   1690237 1690240 1690257 1690261 1690274 1690286 1690292 1690324 1690332
   1690343 1690352 1690418 1690432
-- **Uncaught exception** (20), destructors and `abort()` paths that can
-  only throw on allocation failure: 1689840 1689867 1689896 1689901 1689905
-  1689924 1689939 1689980 1689995 1690008 1690016 1690068 1690122 1690126
-  1690131 1690176 1690298 1690319 1690345 1690407
 
-## Data races (reviewed 2026-12-01)
+## Uncaught exception (reviewed 2026-12-01)
 
-First-party reports only; the rest are in `deps/libdatachannel` (usrsctp,
-libjuice) or Boost.Asio / libstdc++ headers.
+All 20 first-party reports are in functions that are `noexcept` by design
+(destructors, `abort()`, `close_connection()`, `remove_peer()`,
+`on_remove_peers()`), where upstream libtorrent deliberately lets an
+allocation failure terminate. Each body was checked for anything that can
+throw other than `std::bad_alloc`; nothing realistic was found. Nine more
+reports are in Boost/libstdc++ headers and `deps/`.
 
-| CID | Location | Verdict |
+| CID | Location | What can throw |
 | --- | --- | --- |
-| 1690185 | `include/libtorrent/aux_/disk_cache.hpp` `buffer_level` | False positive. Documented as requiring `m_mutex`; every caller in `disk_cache.cpp` holds it (the `flush_to_disk` `scope_end` asserts `l.owns_lock()`). |
-| 1690200 | `src/disk_cache.cpp` `kick_hasher` | False positive. Hashes outside the lock by design: `hashing_flag` gives the hasher exclusive ownership of `ph` and `hasher_cursor`, and the block pointers are snapshotted under the lock (see `.claude/rules/disk-cache.md`). |
-| 1690110 | `src/disk_cache.cpp` `flush_to_disk` | False positive. Same protocol with `flushing_flag`: the job snapshot is taken under the mutex and the write runs unlocked. |
-| 1690064 | `src/disk_cache.cpp` `kick_pending_hashers` | False positive. Counters are modified with `m_mutex` held. |
-| 1690140 | `src/mmap_disk_io.cpp` `add_fence_job` | False positive. Lock-free `m_abort` read is documented: only written on the network thread, which is where `add_fence_job` runs. |
-| 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardened (see Fixed). |
-
-## Double unlock (reviewed 2026-12-01)
-
-All 24 first-party reports were read individually; none is a double unlock.
-Three more (1690063, 1690288, 1690291) are in `deps/libdatachannel`.
-
-Every case uses `std::unique_lock`, whose `unlock()` clears ownership so the
-destructor does not unlock again. Coverity's model misses that. Each was
-checked for a path that calls `unlock()` twice without a `lock()` between:
-
-| CID | Location | Lock flow |
-| --- | --- | --- |
-| 1689858, 1689992, 1690334, 1690249 | `src/part_file.cpp` `write`, `writev`, `read`, `do_hash` | One `unlock()` before the unlocked I/O, then return. |
-| 1690033 | `src/part_file.cpp` `export_file` | Loop unlocks for I/O and relocks before the next iteration; the mid-I/O `return` and a throw from `f` leave the lock unowned. |
-| 1690153, 1689885 | `src/mmap_disk_io.cpp` `add_job`, `add_fence_job` | One `unlock()` after queueing. |
-| 1689925, 1690108 | `src/mmap_disk_io.cpp` `async_delete_files`, `async_stop_torrent` | No locking of their own; reported through the inlined `add_fence_job`. |
-| 1690096, 1690305 | `abort` (mmap, pread) | Early `return` while locked, otherwise one `unlock()`. |
-| 1690362, 1689893 | `update_stats_counters` (mmap, pread) | One `unlock()`. |
-| 1689888 | `src/mmap_disk_io.cpp` `thread_fun` | `wait_for_job(l)` returns with the lock held; the loop unlocks for the job and relocks; one final `unlock()`. |
-| 1689950 | `src/pread_disk_io.cpp` `thread_fun` | Every `unlock()` is relocked before `continue`/`break`/loop; `flush_fenced_storages(l)` and `try_flush_cache(..., l)` return with the lock held. |
-| 1689972, 1690124 | `src/pread_disk_io.cpp` `immediate_execute`, `queue_job` | One `unlock()` per lock scope. |
-| 1690070, 1690194, 1690304 | `src/file_pool_impl.cpp` `release` (3 overloads) | One `unlock()`; the two-lock overload releases `l2` in its destructor. |
-| 1690320 | `src/disk_completed_queue.cpp` `call_job_handlers` | One `unlock()` after taking the list. |
-| 1689842, 1689944 | `src/disk_cache.cpp` `flush_storage`, `flush_to_disk` | Condition-variable waits and `flush_piece_impl(l)`, which returns with the lock held (asserted). |
-| 1689878 | `include/libtorrent/aux_/disk_cache.hpp` `hash2` | No double unlock, but the review found the unlocked invariant check fixed above. |
+| 1689896, 1690016, 1690319 | `src/disk_cache.cpp` `cached_block_entry::data`, `take_write_job`, `take_buf` | `std::get` on `write_state` / the job action, guarded by asserted preconditions (`has_buf()`, `holds_alternative<disk_job*>`, job type is write). Only a broken cache invariant could throw; terminating is the right outcome. |
+| 1689840, 1690131, 1690126 | `src/torrent.cpp` `on_remove_peers`, `remove_peer` | Allocation only (`weak_ptr::lock` and container ops). |
+| 1689995 | `src/session_impl.cpp` `close_connection` | Allocation only. |
+| 1689867, 1690122, 1690298 | `src/session_impl.cpp` `abort` | Allocation, and Asio timer `cancel()`, which only throws if the OS call fails (not possible for an initialized timer). Sockets are closed with `error_code` overloads (`udp_socket::close()` included). |
+| 1689901, 1690068 | `src/session.cpp` `~session`, `src/session_impl.cpp` `~session_impl` | Allocation only (posting the abort, iterating torrents). |
+| 1689905, 1689980, 1690345 | `src/tracker_manager.cpp` `~tracker_manager` | Allocation only (`abort_all_requests`). |
+| 1689924 | `src/peer_connection.cpp` `~peer_connection` | Allocation only. |
+| 1690008 | `src/rtc_stream.cpp` `~rtc_stream` | Allocation only. |
+| 1690176 | `src/kademlia/rpc_manager.cpp` `~rpc_manager` | Allocation only. |
+| 1689939, 1690407 | `include/libtorrent/aux_/scope_end.hpp` `~scope_end_impl` | Whatever the stored callback throws. All 21 uses were checked: they adjust counters, relock a mutex, restore saved state, re-arm an Asio `async_receive_from`, or update the cache. Beyond allocation, only `std::mutex::lock` and Asio async-operation setup can throw, and those fail only on resource exhaustion. |
 
 ## Not yet reviewed
 
