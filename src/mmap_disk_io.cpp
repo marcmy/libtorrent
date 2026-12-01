@@ -1322,7 +1322,9 @@ TORRENT_EXPORT std::unique_ptr<disk_interface> mmap_disk_io_constructor(
 		// immediately. If add job is called internally by the mmap_disk_io,
 		// we need to defer executing it. We only want the top level to loop
 		// over the job queue (as is done below)
-		if (pool_for_job(j).max_threads() == 0 && user_add)
+		// use the pool selected under the mutex. j is visible to disk threads
+		// once it's queued, so don't inspect it again after the unlock
+		if (q.max_threads() == 0 && user_add)
 			immediate_execute();
 	}
 
