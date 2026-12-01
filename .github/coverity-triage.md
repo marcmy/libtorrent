@@ -19,6 +19,8 @@ Status values:
 | 1690198 | `src/alert.cpp` `file_prio_alert` | `op` initialized to `operation_t::unknown` |
 | 1690021 | `src/alert.cpp` `oversized_file_alert` | `reserved` initialized to 0 |
 | (none) | `include/libtorrent/aux_/disk_cache.hpp` `hash2` | Found while reviewing CID 1689878. `INVARIANT_CHECK` re-runs `check_invariant()` when its scope ends, and three exits called `l.unlock()` before `return f()`, so with invariant checks enabled the whole cache was validated without `m_mutex` while disk threads modified it. Restructured so the checked scope ends with the lock held and `f()` runs after it. Same control flow; debug builds only. |
+| 1690287 | `src/torrent.cpp` `force_recheck` | Latent null dereference. `force_recheck()` reset `m_add_torrent_params` for any errored torrent and then called `clear_error()`, which re-runs `init()` for a torrent that never finished initializing; `init()` dereferences `m_add_torrent_params`. Not reachable today (every pre-init error path either leaves the metadata invalid or is already ruled out by `torrent_info` parsing), but one new error path away from a crash. The reset is now limited to initialized torrents, the only ones that can take the resume-retry branch it guards against. |
+| 1690123 | `src/torrent.cpp` `second_tick` / `request_time_critical_pieces` | `request_time_critical_pieces()` dereferences `m_picker` whenever piece deadlines are set. `handle_inconsistent_hashes()` drops the picker without clearing deadlines (`clear_time_critical()` is never called), and resuming that torrent does not recreate it, so the next tick dereferenced null until a peer connection called `need_picker()`. Library users of `set_piece_deadline()` could hit it (qBittorrent does not use deadlines). Now only called when a picker exists. |
 | 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardening: reuse the pool chosen under `m_job_mutex` instead of re-reading the queued job after unlocking (matches `pread_disk_io::queue_job`). Not a live use-after-free: jobs are only freed on the network thread, where `add_job` runs. |
 
 ## Third-party (exclude, do not patch)
@@ -94,6 +96,28 @@ No first-party reports. The two are in Boost.JSON
 
 No first-party reports. All three are in libstdc++ (`<future>`) and Boost
 headers.
+
+## Null dereference (reviewed 2026-12-01)
+
+Fifteen first-party reports; seventeen more are in `deps/` and system headers.
+Two led to fixes (1690287, 1690123, see Fixed). Tested with a Debug build
+(asserts, full invariant checks): `test_recheck`, `test_checking`,
+`test_time_critical`, `test_torrent`, `test_read_piece`,
+`test_resume_unavailable_storage`, `test_slow_hash` and `test_remap_files`
+pass (116 cases).
+
+| CID | Location | Verdict |
+| --- | --- | --- |
+| 1690364, 1690328 | `src/torrent.cpp` `handle_inconsistent_hashes`, `maybe_done_flushing` | No unguarded path found. After `m_picker.reset()` they call `set_have_all`, `update_state_timers`, `update_gauge` and `pause()`; every `m_picker->` reachable from those is behind `has_picker()` or an `m_picker` check (`is_seed`, `is_finished`, `remove_peer`, `clear_time_critical`). The deadline path these resets enable is fixed separately (1690123). |
+| 1689834, 1690149, 1690395 | `src/torrent.cpp` `scrape_tracker_impl`, `build_tracker_request` | False positive. `m_torrent_file` is never null: the constructor always creates one and `set_metadata` only assigns parsed metadata. The `m_torrent_file &&` checks are redundant. |
+| 1690307 | `src/torrent.cpp` `add_piece` | False positive. `need_picker()` always creates the picker before `picker()` is used. |
+| 1689963 | `src/torrent.cpp` `add_hashes` | False positive. Picker uses are behind `m_picker &&`; `have_piece()` handles a missing picker. |
+| 1689838 | `src/peer_connection.cpp` constructor | False positive (and assert-only). `m_peer_info` is only null for incoming connections, which have no torrent, so the `!t` test short-circuits first. |
+| 1690160 | `src/peer_connection.cpp` `disconnect` | False positive. Every `t->` is inside `if (t)`; picker access is behind `has_picker()`. |
+| 1690221 | `src/web_peer_connection.cpp` `disconnect` | False positive. `m_web` is only nulled right after `disconnect()` has run, and `disconnect()` returns immediately once disconnecting, so it is non-null whenever the body runs. |
+| 1689987 | `include/libtorrent/aux_/visit_block_iovecs.hpp` | False positive. `TORRENT_ALLOCA` yields an empty span (null data) for zero blocks, but `iovec` is only written when at least one block exists. |
+| 1689912 | `src/pread_disk_io.cpp` flush lambda | False positive. `blocks` holds null for slots without a write job, but `write_buf(nullptr)` is empty, so every run passed to the lambda starts at a non-null job. |
+| 1690302 | `src/piece_picker.cpp` `pick_pieces` | False positive. `ordered_partials` is only written while iterating the list it is sized from; `partials` returns early when its size would be 0. |
 
 ## Not yet reviewed
 
