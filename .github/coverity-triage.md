@@ -1,0 +1,78 @@
+# Coverity triage notes
+
+Triage of the Coverity Scan export of 2026-11-30 (681 outstanding defects).
+Use this file to mark defects in the Coverity UI and to avoid re-reviewing
+them. Update it when a scan adds new first-party findings.
+
+Status values:
+
+- **False positive**: read and confirmed not to be a bug.
+- **Pattern (likely FP)**: matches a pattern confirmed as a false positive by
+  spot checks below; not every CID was read individually.
+- **Third-party**: outside this repository's code; exclude from analysis.
+- **Fixed**: fixed in this repository.
+
+## Fixed
+
+| CID | Location | Fix |
+|-----|----------|-----|
+| 1690198 | `src/alert.cpp` `file_prio_alert` | `op` initialized to `operation_t::unknown` |
+| 1690021 | `src/alert.cpp` `oversized_file_alert` | `reserved` initialized to 0 |
+
+## Third-party (exclude, do not patch)
+
+422 of 681 defects are not in libtorrent code:
+
+- `deps/libdatachannel/...`: 287 (vendored WebRTC)
+- `/usr/include/...`: 135 (libstdc++ and Boost headers)
+
+Recommendation: add `--tu-pattern` / component exclusions for `deps/` and
+system headers in the Coverity project settings instead of triaging these.
+
+## False positives (read and confirmed)
+
+| CID | Location | Reason |
+|-----|----------|--------|
+| 1690430 | `src/escape_string.cpp` `base64decode_i2p` | `find_last_not_of() + 1` wrapping `npos` to 0 is intentional and commented: an all-padding string yields an empty payload. |
+| 1690299 | `src/torrent.cpp` `on_proxy_name_lookup` | `port` from `parse_url_components()` is replaced by a scheme default when it is -1, and the error path returns before it is used. |
+| 1689859, 1690028 | `src/file_pool_impl.cpp` `open_file` | `wait_open_entry` members are class types (`FileHandle`, `storage_error`) that default-construct; the wait loop only reads them after a notifier sets one. |
+| 1690017, 1690258 | `src/choker.cpp` `anti_leech_score`, `unchoke_compare_rr` | Spot check for the "Pointer to local outside scope" pattern: the only local is `std::shared_ptr<torrent> const t`, which outlives every use; nothing escapes. |
+| 1690334 | `src/part_file.cpp` `read` | Spot check for the "Double unlock" pattern: `std::unique_lock::unlock()` releases ownership, so the destructor does not unlock again. |
+
+## Pattern (likely FP, not individually reviewed)
+
+These categories are dominated by Coverity modelling issues in asio-style
+code. Spot checks above found no real defects. Review individually only if
+a specific report looks suspicious.
+
+- **Pointer to local outside scope** (50): 1689820 1689832 1689844 1689856
+  1689861 1689865 1689868 1689875 1689892 1689897 1689903 1689907 1689915
+  1689940 1689954 1690012 1690017 1690019 1690057 1690062 1690065 1690066
+  1690069 1690087 1690105 1690120 1690121 1690139 1690159 1690166 1690180
+  1690206 1690220 1690226 1690233 1690242 1690248 1690252 1690253 1690258
+  1690279 1690280 1690313 1690331 1690341 1690355 1690376 1690387 1690390
+  1690412
+- **Using a moved object** (37), mostly the move-captured handler chains in
+  `socks5_stream.hpp`, `http_stream.hpp`, `ssl_stream.hpp` and
+  `proxy_base.hpp`, and handler lambdas in `session_handle.cpp` /
+  `torrent_handle.cpp`: 1689827 1689843 1689864 1689866 1689900 1689911
+  1689917 1689929 1689941 1689942 1689969 1689982 1689988 1690009 1690056
+  1690089 1690097 1690138 1690172 1690193 1690214 1690218 1690228 1690231
+  1690237 1690240 1690257 1690261 1690274 1690286 1690292 1690324 1690332
+  1690343 1690352 1690418 1690432
+- **Double unlock** (24), `std::unique_lock` with explicit `unlock()`:
+  1689842 1689858 1689878 1689885 1689888 1689893 1689925 1689944 1689950
+  1689972 1689992 1690033 1690070 1690096 1690108 1690124 1690153 1690194
+  1690249 1690304 1690305 1690320 1690334 1690362
+- **Uncaught exception** (20), destructors and `abort()` paths that can
+  only throw on allocation failure: 1689840 1689867 1689896 1689901 1689905
+  1689924 1689939 1689980 1689995 1690008 1690016 1690068 1690122 1690126
+  1690131 1690176 1690298 1690319 1690345 1690407
+
+## Not yet reviewed
+
+The remaining first-party Medium/Low findings (null-dereference, data race,
+unchecked library return, uninitialized field and performance reports in
+`src/` and `include/`) have not been triaged. The data-race reports in the
+disk I/O backends are high-risk area per `AGENTS.md` and need focused review
+with tests rather than drive-by fixes.
