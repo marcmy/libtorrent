@@ -18,6 +18,7 @@ Status values:
 | --- | --- | --- |
 | 1690198 | `src/alert.cpp` `file_prio_alert` | `op` initialized to `operation_t::unknown` |
 | 1690021 | `src/alert.cpp` `oversized_file_alert` | `reserved` initialized to 0 |
+| (none) | `include/libtorrent/aux_/disk_cache.hpp` `hash2` | Found while reviewing CID 1689878. `INVARIANT_CHECK` re-runs `check_invariant()` when its scope ends, and three exits called `l.unlock()` before `return f()`, so with invariant checks enabled the whole cache was validated without `m_mutex` while disk threads modified it. Restructured so the checked scope ends with the lock held and `f()` runs after it. Same control flow; debug builds only. |
 | 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardening: reuse the pool chosen under `m_job_mutex` instead of re-reading the queued job after unlocking (matches `pread_disk_io::queue_job`). Not a live use-after-free: jobs are only freed on the network thread, where `add_job` runs. |
 
 ## Third-party (exclude, do not patch)
@@ -61,10 +62,6 @@ a specific report looks suspicious.
   1690089 1690097 1690138 1690172 1690193 1690214 1690218 1690228 1690231
   1690237 1690240 1690257 1690261 1690274 1690286 1690292 1690324 1690332
   1690343 1690352 1690418 1690432
-- **Double unlock** (24), `std::unique_lock` with explicit `unlock()`:
-  1689842 1689858 1689878 1689885 1689888 1689893 1689925 1689944 1689950
-  1689972 1689992 1690033 1690070 1690096 1690108 1690124 1690153 1690194
-  1690249 1690304 1690305 1690320 1690334 1690362
 - **Uncaught exception** (20), destructors and `abort()` paths that can
   only throw on allocation failure: 1689840 1689867 1689896 1689901 1689905
   1689924 1689939 1689980 1689995 1690008 1690016 1690068 1690122 1690126
@@ -83,6 +80,31 @@ libjuice) or Boost.Asio / libstdc++ headers.
 | 1690064 | `src/disk_cache.cpp` `kick_pending_hashers` | False positive. Counters are modified with `m_mutex` held. |
 | 1690140 | `src/mmap_disk_io.cpp` `add_fence_job` | False positive. Lock-free `m_abort` read is documented: only written on the network thread, which is where `add_fence_job` runs. |
 | 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardened (see Fixed). |
+
+## Double unlock (reviewed 2026-12-01)
+
+All 24 first-party reports were read individually; none is a double unlock.
+Three more (1690063, 1690288, 1690291) are in `deps/libdatachannel`.
+
+Every case uses `std::unique_lock`, whose `unlock()` clears ownership so the
+destructor does not unlock again. Coverity's model misses that. Each was
+checked for a path that calls `unlock()` twice without a `lock()` between:
+
+| CID | Location | Lock flow |
+| --- | --- | --- |
+| 1689858, 1689992, 1690334, 1690249 | `src/part_file.cpp` `write`, `writev`, `read`, `do_hash` | One `unlock()` before the unlocked I/O, then return. |
+| 1690033 | `src/part_file.cpp` `export_file` | Loop unlocks for I/O and relocks before the next iteration; the mid-I/O `return` and a throw from `f` leave the lock unowned. |
+| 1690153, 1689885 | `src/mmap_disk_io.cpp` `add_job`, `add_fence_job` | One `unlock()` after queueing. |
+| 1689925, 1690108 | `src/mmap_disk_io.cpp` `async_delete_files`, `async_stop_torrent` | No locking of their own; reported through the inlined `add_fence_job`. |
+| 1690096, 1690305 | `abort` (mmap, pread) | Early `return` while locked, otherwise one `unlock()`. |
+| 1690362, 1689893 | `update_stats_counters` (mmap, pread) | One `unlock()`. |
+| 1689888 | `src/mmap_disk_io.cpp` `thread_fun` | `wait_for_job(l)` returns with the lock held; the loop unlocks for the job and relocks; one final `unlock()`. |
+| 1689950 | `src/pread_disk_io.cpp` `thread_fun` | Every `unlock()` is relocked before `continue`/`break`/loop; `flush_fenced_storages(l)` and `try_flush_cache(..., l)` return with the lock held. |
+| 1689972, 1690124 | `src/pread_disk_io.cpp` `immediate_execute`, `queue_job` | One `unlock()` per lock scope. |
+| 1690070, 1690194, 1690304 | `src/file_pool_impl.cpp` `release` (3 overloads) | One `unlock()`; the two-lock overload releases `l2` in its destructor. |
+| 1690320 | `src/disk_completed_queue.cpp` `call_job_handlers` | One `unlock()` after taking the list. |
+| 1689842, 1689944 | `src/disk_cache.cpp` `flush_storage`, `flush_to_disk` | Condition-variable waits and `flush_piece_impl(l)`, which returns with the lock held (asserted). |
+| 1689878 | `include/libtorrent/aux_/disk_cache.hpp` `hash2` | No double unlock, but the review found the unlocked invariant check fixed above. |
 
 ## Not yet reviewed
 
