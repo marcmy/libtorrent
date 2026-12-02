@@ -2,8 +2,12 @@ name: Linux
 
 on:
    push:
+      paths-ignore:
+         - '.github/coverity-triage.md'
       branches: [ RC_2_1, master ]
    pull_request:
+      paths-ignore:
+         - '.github/coverity-triage.md'
 
 concurrency:
    group: ${{ github.ref }}-${{ github.workflow }}-${{ github.event_name }}

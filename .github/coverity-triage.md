@@ -20,7 +20,7 @@ Status values:
 | 1690021 | `src/alert.cpp` `oversized_file_alert` | `reserved` initialized to 0 |
 | (none) | `include/libtorrent/aux_/disk_cache.hpp` `hash2` | Found while reviewing CID 1689878. `INVARIANT_CHECK` re-runs `check_invariant()` when its scope ends, and three exits called `l.unlock()` before `return f()`, so with invariant checks enabled the whole cache was validated without `m_mutex` while disk threads modified it. Restructured so the checked scope ends with the lock held and `f()` runs after it. Same control flow; debug builds only. |
 | 1690287 | `src/torrent.cpp` `force_recheck` | Latent null dereference. `force_recheck()` reset `m_add_torrent_params` for any errored torrent and then called `clear_error()`, which re-runs `init()` for a torrent that never finished initializing; `init()` dereferences `m_add_torrent_params`. Not reachable today (every pre-init error path either leaves the metadata invalid or is already ruled out by `torrent_info` parsing), but one new error path away from a crash. The reset is now limited to initialized torrents, the only ones that can take the resume-retry branch it guards against. |
-| 1690123 | `src/torrent.cpp` `second_tick` / `request_time_critical_pieces` | `request_time_critical_pieces()` dereferences `m_picker` whenever piece deadlines are set. `handle_inconsistent_hashes()` drops the picker without clearing deadlines (`clear_time_critical()` is never called), and resuming that torrent does not recreate it, so the next tick dereferenced null until a peer connection called `need_picker()`. Library users of `set_piece_deadline()` could hit it (qBittorrent does not use deadlines). Now only called when a picker exists. |
+| (none) | `src/torrent.cpp` `second_tick` / `request_time_critical_pieces` | `request_time_critical_pieces()` dereferences `m_picker` whenever piece deadlines are set. `handle_inconsistent_hashes()` drops the picker without clearing deadlines (`clear_time_critical()` is never called), and resuming that torrent does not recreate it, so the next tick dereferenced null until a peer connection called `need_picker()`. Library users of `set_piece_deadline()` could hit it (qBittorrent does not use deadlines). Now only called when a picker exists. Found while reviewing CID 1690123; this is separate from its actual `busy_blocks` report. |
 | 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardening: reuse the pool chosen under `m_job_mutex` instead of re-reading the queued job after unlocking (matches `pread_disk_io::queue_job`). Not a live use-after-free: jobs are only freed on the network thread, where `add_job` runs. |
 
 ## Third-party (exclude, do not patch)
@@ -42,6 +42,7 @@ system headers in the Coverity project settings instead of triaging these.
 | 1689859, 1690028 | `src/file_pool_impl.cpp` `open_file` | `wait_open_entry` members are class types (`FileHandle`, `storage_error`) that default-construct; the wait loop only reads them after a notifier sets one. |
 | 1690017, 1690258 | `src/choker.cpp` `anti_leech_score`, `unchoke_compare_rr` | Spot check for the "Pointer to local outside scope" pattern: the only local is `std::shared_ptr<torrent> const t`, which outlives every use; nothing escapes. |
 | 1690334 | `src/part_file.cpp` `read` | Spot check for the "Double unlock" pattern: `std::unique_lock::unlock()` releases ownership, so the destructor does not unlock again. |
+| 1690123 | `src/torrent.cpp` `pick_busy_blocks` | False positive (live trace reviewed 2026-12-02). `TORRENT_ALLOCA` sizes `busy_blocks` with `blocks_in_piece(i.piece)`. The caller obtains `pi` for that same piece; `blocks_for_piece(pi)` returns a span of `blocks_in_piece(pi.index)` elements. If the count is zero, the loop has no iterations; otherwise `busy_count` cannot exceed the allocated count. The separate missing-picker fix does not address this report. |
 
 ## Pattern (likely FP, not individually reviewed)
 
@@ -100,7 +101,7 @@ headers.
 ## Null dereference (reviewed 2026-12-01)
 
 Fifteen first-party reports; seventeen more are in `deps/` and system headers.
-Two led to fixes (1690287, 1690123, see Fixed). Tested with a Debug build
+CID 1690287 and a separate issue found while reviewing CID 1690123 led to fixes (see Fixed). CID 1690123 itself is a confirmed false positive. Tested with a Debug build
 (asserts, full invariant checks): `test_recheck`, `test_checking`,
 `test_time_critical`, `test_torrent`, `test_read_piece`,
 `test_resume_unavailable_storage`, `test_slow_hash` and `test_remap_files`
@@ -108,7 +109,7 @@ pass (116 cases).
 
 | CID | Location | Verdict |
 | --- | --- | --- |
-| 1690364, 1690328 | `src/torrent.cpp` `handle_inconsistent_hashes`, `maybe_done_flushing` | No unguarded path found. After `m_picker.reset()` they call `set_have_all`, `update_state_timers`, `update_gauge` and `pause()`; every `m_picker->` reachable from those is behind `has_picker()` or an `m_picker` check (`is_seed`, `is_finished`, `remove_peer`, `clear_time_critical`). The deadline path these resets enable is fixed separately (1690123). |
+| 1690364, 1690328 | `src/torrent.cpp` `handle_inconsistent_hashes`, `maybe_done_flushing` | No unguarded path found. After `m_picker.reset()` they call `set_have_all`, `update_state_timers`, `update_gauge` and `pause()`; every `m_picker->` reachable from those is behind `has_picker()` or an `m_picker` check (`is_seed`, `is_finished`, `remove_peer`, `clear_time_critical`). The deadline path these resets enable is fixed separately (see Fixed; discovered while reviewing CID 1690123). |
 | 1689834, 1690149, 1690395 | `src/torrent.cpp` `scrape_tracker_impl`, `build_tracker_request` | False positive. `m_torrent_file` is never null: the constructor always creates one and `set_metadata` only assigns parsed metadata. The `m_torrent_file &&` checks are redundant. |
 | 1690307 | `src/torrent.cpp` `add_piece` | False positive. `need_picker()` always creates the picker before `picker()` is used. |
 | 1689963 | `src/torrent.cpp` `add_hashes` | False positive. Picker uses are behind `m_picker &&`; `have_piece()` handles a missing picker. |

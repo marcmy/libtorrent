@@ -4,9 +4,11 @@ on:
    push:
       branches: [ RC_2_1, master ]
       paths-ignore:
+         - '.github/coverity-triage.md'
          - bindings/python/**
    pull_request:
       paths-ignore:
+         - '.github/coverity-triage.md'
          - bindings/python/**
 
 concurrency:

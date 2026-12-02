@@ -3,8 +3,12 @@ name: "CodeQL"
 on:
   workflow_dispatch:
   push:
+    paths-ignore:
+      - '.github/coverity-triage.md'
     branches: [ custom/qbittorrent-2.1, master ]
   pull_request:
+    paths-ignore:
+      - '.github/coverity-triage.md'
   schedule:
     - cron: "3 12 * * 2"
 
