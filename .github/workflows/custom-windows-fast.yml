@@ -10,6 +10,8 @@ on:
       - "bindings/python/**"
       - ".github/**"
   pull_request:
+    paths-ignore:
+      - '.github/coverity-triage.md'
     branches:
       - custom/qbittorrent-2.1
   workflow_dispatch:

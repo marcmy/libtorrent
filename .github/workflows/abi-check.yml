@@ -8,6 +8,8 @@ name: ABI check
 
 on:
    pull_request:
+      paths-ignore:
+         - '.github/coverity-triage.md'
       branches: [ RC_2_1 ]
 
 concurrency:
