@@ -86,9 +86,9 @@ namespace libtorrent::aux {
 			buffer_t& operator=(buffer_t const&) = delete;
 #endif
 
-			destruct_holder_fun destruct_holder;
+			destruct_holder_fun destruct_holder = nullptr;
 #if TORRENT_CPP98_DEQUE
-			move_construct_holder_fun move_holder;
+			move_construct_holder_fun move_holder = nullptr;
 #endif
 			alignas(alignof(std::max_align_t)) std::array<std::uint8_t, 32> holder;
 

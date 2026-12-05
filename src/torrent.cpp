@@ -7574,7 +7574,6 @@ bool trigger_announce(aux::session_interface& ses,
 		};
 
 		auto c = std::make_shared<web_peer_connection>(pack, *web);
-		if (!c) return;
 
 #if TORRENT_USE_ASSERTS
 		c->m_in_constructor = false;
