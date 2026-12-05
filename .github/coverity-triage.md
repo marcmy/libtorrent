@@ -186,6 +186,8 @@ positive; no code changes.
 | 1689871, 1690090, 1690227 | `src/torrent.cpp` `set_ssl_cert_buffer` | Asio `use_*` overloads report through `ec`, which is checked; the ignored return is the same error code. |
 | 1689930, 1690038, 1690055, 1690079, 1690106, 1690142, 1690155, 1690380, 1690391 | `upnp.cpp`, `udp_socket.cpp`, `natpmp.cpp`, `file.cpp`, `lsd.cpp` | Best-effort calls: socket options taken with `ignore_errors` or an `ec` that is handled, UDP sends whose loss is retried by the protocol, and `posix_fadvise` hints. |
 | 1690203 | `src/torrent.cpp` `pick_time_critical_block` | The ignored `pick_busy_blocks()` result is redundant: the caller tests `interesting_blocks.empty()` straight after. |
+| 1690235 | `src/bt_peer_connection.cpp` `on_receive_impl` (PE `crypto_select`) | Intentional: `mask << 1` on a `std::uint32_t` drops the top bit, which is well-defined for unsigned types. With `prefer_rc4`, the loop narrows `crypto_select` to its highest set bit (3 becomes 2, RC4). |
+| 1690281, 1690322 | `session_impl::external_address`, `external_ip::external_address` | The `is_v6()` result is not ignored: it is used directly as an array index (`ips[...][addr.is_v6()]`, `m_addresses[...][ip.is_v6()]`). Coverity only counts a use inside a condition as checking it. |
 | 1690374, 1690399 | `src/torrent.cpp`, `src/peer_connection.cpp` constructors | Every scalar has a default member initializer or is set in the constructor (checked mechanically against the class definitions). |
 | 1690416 | `include/libtorrent/aux_/session_udp_sockets.hpp` | `handler_storage` is raw handler storage, uninitialized by design. |
 
@@ -203,9 +205,4 @@ conflicts with upstream.
 
 ## Not yet reviewed
 
-- Unchecked return in `session_impl::external_address` (1690281) and
-  `ip_voter`'s `external_address` (1690322). Both functions only read cached
-  addresses and nothing ignored there looks harmful, but the export has no
-  line number; confirm the flagged call in the Coverity UI.
-- Overflowed constant in `bt_peer_connection::on_receive_impl` (1690235); the
-  flagged arithmetic is not identifiable from the export.
+Nothing outstanding as of the 2026-12-05 scan.
