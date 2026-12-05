@@ -1278,7 +1278,12 @@ namespace {
 	{
 		req.listen_port = 0;
 #if TORRENT_USE_I2P
-		if (!m_settings.get_str(settings_pack::i2p_hostname).empty())
+		// only i2p trackers get the SAM connection, so a clearnet tracker
+		// redirecting to a .i2p URL fails with no_i2p_router. This is
+		// deliberate: the clearnet tracker picks the redirect target and can
+		// tag it, linking our IP to our i2p destination
+		if ((req.kind & tracker_request::i2p)
+			&& !m_settings.get_str(settings_pack::i2p_hostname).empty())
 		{
 			req.i2pconn = &m_i2p_conn;
 		}
@@ -1638,6 +1643,49 @@ namespace {
 		}
 	}
 
+	namespace {
+
+	// all uTP streams share one UDP socket (along with DHT and UDP trackers)
+	// so the OS default receive buffer is easily overrun by a single fast
+	// peer. Below roughly this size, the window cap derived from it would
+	// drop below the 1 MiB uTP streams otherwise advertise.
+	constexpr int min_udp_recv_buffer_size = 1536 * 1024;
+
+	void set_udp_socket_buffer_size(
+		listen_socket_t& ls, aux::session_settings const& sett, error_code& ec)
+	{
+		auto& sock = ls.udp_sock->sock;
+		set_socket_buffer_size(sock, sett, ec);
+
+		error_code ignore;
+		udp::socket::receive_buffer_size current;
+		// recv_socket_buffer_size is sized for a single TCP peer, so for the
+		// shared UDP socket it may only raise the buffer. Best effort, Linux
+		// silently caps this at net.core.rmem_max
+		sock.get_option(current, ignore);
+		if (!ignore && current.value() < min_udp_recv_buffer_size)
+			sock.set_option(udp::socket::receive_buffer_size(min_udp_recv_buffer_size), ignore);
+
+		ignore.clear();
+		sock.get_option(current, ignore);
+		if (ignore || current.value() <= 0)
+		{
+			ls.max_utp_receive_window = std::numeric_limits<int>::max();
+			return;
+		}
+
+		// leave some headroom for DHT and tracker traffic. Linux reports twice
+		// the requested size. With stock limits this yields 212992 bytes, which
+		// has been measured not to cause drops even with the network thread
+		// sharing a core with the sender.
+#if defined __linux__
+		ls.max_utp_receive_window = current.value() / 2;
+#else
+		ls.max_utp_receive_window = current.value() / 4 * 3;
+#endif
+	}
+	} // anonymous namespace
+
 	std::shared_ptr<listen_socket_t> session_impl::setup_listener(
 		listen_endpoint_t const& lep, error_code& ec)
 	{
@@ -1987,7 +2035,7 @@ retry:
 		ret->device = lep.device;
 
 		error_code err;
-		set_socket_buffer_size(ret->udp_sock->sock, m_settings, err);
+		set_udp_socket_buffer_size(*ret, m_settings, err);
 		if (err)
 		{
 			if (m_alerts.should_post<udp_error_alert>())
@@ -5293,14 +5341,15 @@ retry:
 		}
 
 #ifndef TORRENT_DISABLE_DHT
-#if TORRENT_USE_I2P
 		// pinging nodes supplied by the torrent's creator would reveal our
-		// IP to them, deanonymizing us for an i2p torrent
-		bool const skip_dht_nodes = !m_settings.get_bool(settings_pack::allow_i2p_mixed)
-			&& ((params.flags & torrent_flags::i2p_torrent) || (params.ti && params.ti->is_i2p()));
+		// IP to them, deanonymizing us when only i2p peers are allowed
+#if TORRENT_USE_I2P
+		bool const i2p_torrent = aux::is_i2p_torrent(params);
 #else
-		bool const skip_dht_nodes = false;
+		bool const i2p_torrent = false;
 #endif
+		bool const skip_dht_nodes = !aux::clearnet_peers_allowed(
+			params.flags, i2p_torrent, m_settings.get_bool(settings_pack::allow_i2p_mixed));
 		if (!skip_dht_nodes)
 		{
 			// add params.dht_nodes to the DHT, if enabled
@@ -5917,8 +5966,8 @@ retry:
 		std::shared_ptr<torrent> t = find_torrent(info_hash_t(ih)).lock();
 		if (!t) return;
 		// don't add peers from lsd to private torrents
-		if (t->torrent_file().priv() || (t->is_i2p()
-			&& !m_settings.get_bool(settings_pack::allow_i2p_mixed))) return;
+		if (t->torrent_file().priv() || !t->allow_clearnet_peers())
+			return;
 
 		protocol_version const v = ih == t->torrent_file().info_hashes().v1
 			? protocol_version::V1 : protocol_version::V2;
@@ -6861,7 +6910,7 @@ retry:
 		for (auto const& l : m_listen_sockets)
 		{
 			error_code ec;
-			set_socket_buffer_size(l->udp_sock->sock, m_settings, ec);
+			set_udp_socket_buffer_size(*l, m_settings, ec);
 #ifndef TORRENT_DISABLE_LOGGING
 			if (ec && should_log())
 			{
