@@ -165,6 +165,19 @@ namespace boost {
 
 namespace libtorrent::aux {
 
+namespace {
+
+	// make sure v can hold n elements, growing the capacity geometrically.
+	// std::vector::reserve() allocates exactly what's asked for, so reserving
+	// one more slot at a time reallocates (and copies) on every call
+	template <typename Vec>
+	void reserve_at_least(Vec& v, std::size_t const n)
+	{
+		if (v.capacity() >= n) return;
+		v.reserve(std::max(n, v.capacity() * 2));
+	}
+}
+
 #if defined TORRENT_ASIO_DEBUGGING
 	std::map<std::string, async_t> _async_ops;
 	std::deque<wakeup_t> _wakeups;
@@ -1167,7 +1180,7 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 
 		// removing a peer may not throw an exception, so prepare for this
 		// connection to be added to the undead peers now.
-		m_undead_peers.reserve(m_undead_peers.size() + m_connections.size() + 1);
+		reserve_at_least(m_undead_peers, m_undead_peers.size() + m_connections.size() + 1);
 		m_connections.insert(c);
 
 		TORRENT_ASSERT_VAL(m_undead_peers.capacity() >= m_connections.size()
@@ -3349,7 +3362,7 @@ retry:
 			TORRENT_ASSERT(!c->m_in_constructor);
 			// removing a peer may not throw an exception, so prepare for this
 			// connection to be added to the undead peers now.
-			m_undead_peers.reserve(m_undead_peers.size() + m_connections.size() + 1);
+			reserve_at_least(m_undead_peers, m_undead_peers.size() + m_connections.size() + 1);
 			m_connections.insert(c);
 			c->start();
 		}
