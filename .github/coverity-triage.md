@@ -23,6 +23,10 @@ Status values:
 | (none) | `src/torrent.cpp` `second_tick` / `request_time_critical_pieces` | `request_time_critical_pieces()` dereferences `m_picker` whenever piece deadlines are set. `handle_inconsistent_hashes()` drops the picker without clearing deadlines (`clear_time_critical()` is never called), and resuming that torrent does not recreate it, so the next tick dereferenced null until a peer connection called `need_picker()`. Library users of `set_piece_deadline()` could hit it (qBittorrent does not use deadlines). Now only called when a picker exists. Found while reviewing CID 1690123; this is separate from its actual `busy_blocks` report. |
 | 1690340 | `src/mmap_disk_io.cpp` `add_job` | Hardening: reuse the pool chosen under `m_job_mutex` instead of re-reading the queued job after unlocking (matches `pread_disk_io::queue_job`). Not a live use-after-free: jobs are only freed on the network thread, where `add_job` runs. |
 | 1689829, 1690165 | `src/session_impl.cpp` `incoming_connection`, `insert_peer` | Before adding a connection, both reserve room in `m_undead_peers` for every connection, so `close_connection()` (`noexcept`) can later `push_back` without allocating. `std::vector::reserve()` allocates exactly the requested size, so once full this reallocated and copied the vector on every new connection. Capacity now grows geometrically (`reserve_at_least`), keeping the same guarantee. Tested with a Debug build (asserts, full invariant checks; the existing `capacity() >= m_connections.size()` assert holds): `test_session`, `test_fast_extension`, `test_privacy`, `test_transfer` pass. |
+| 1690157 | `include/libtorrent/aux_/session_impl.hpp` `m_next_lsd_torrent`, `m_next_dht_torrent` | Not a live bug: both round-robin cursors were zeroed in `start_session()`, which runs before any announce timer. Moved to default member initializers so the object is never in an uninitialized state. |
+| 1690118 | `include/libtorrent/torrent_status.hpp` `active_duration`, `finished_duration`, `seeding_duration` | Real, minor. `std::chrono::seconds` has a defaulted constructor, so in a default-constructed `torrent_status` (whose constructor is `{}`) these counters were indeterminate, unlike every other field. `torrent::status()` always overwrites them, so only users who build their own `torrent_status` could read garbage. Now `= seconds{0}`, like `next_announce`; the deprecated ABI-1 `announce_interval` got the same initializer. No layout change. |
+| 1690365 | `include/libtorrent/aux_/chained_buffer.hpp` `buffer_t` | Hardening: `destruct_holder` and `move_holder` are always set by `init_buffer_entry()` right after `emplace_back()`/`emplace_front()`, so not a live bug. Now `= nullptr`. The `holder` storage stays uninitialized on purpose. |
+| 1690164 | `src/torrent.cpp` `connect_web_seed` | Removed `if (!c) return;` after `std::make_shared`, which throws instead of returning null. |
 
 ## Third-party (exclude, do not patch)
 
@@ -161,8 +165,36 @@ pass (116 cases).
 | 1689912 | `src/pread_disk_io.cpp` flush lambda | False positive. `blocks` holds null for slots without a write job, but `write_buf(nullptr)` is empty, so every run passed to the lambda starts at a non-null job. |
 | 1690302 | `src/piece_picker.cpp` `pick_pieces` | False positive. `ordered_partials` is only written while iterating the list it is sized from; `partials` returns early when its size would be 0. |
 
+## Round 3: remaining Medium/High reports (reviewed 2026-12-05)
+
+The four fixed above are listed under "Fixed". Everything else is a false
+positive; no code changes.
+
+| CID | Location | Reason |
+| --- | --- | --- |
+| 1689848 | `src/torrent_info.cpp` `valid_path_character` | On Linux `invalid_chars` is `""_sv`; `std::find(begin, end)` compares `string_view` iterators, which is correct (an empty range). |
+| 1689860 | `src/piece_picker.cpp` `dec_refcount` | `--p.peer_count` only runs for a peer that was counted (refcounts are paired, asserted with `p.peer_count > 0`). |
+| 1689891 | `src/string_util.cpp` `parse_comma_separated_string_port` | `end - colon - 1` is only reached with `start < colon < end`. |
+| 1690119 | `src/utp_stream.cpp` `parse_sack` | uTP sequence numbers are modulo 2^16 and masked with `ACK_MASK`; the wraparound is intended. |
+| 1689877, 1690144 | `include/libtorrent/aux_/readwrite.hpp` `readwrite_impl`, `readwrite_vec_impl` | `ret` sums bytes transferred into one caller buffer whose size is an `int`, so it cannot exceed `INT_MAX`. |
+| 1689993 | `include/libtorrent/aux_/io.hpp` `write_impl` | `shift` runs from `(sizeof(T) - 1) * 8` down to 0, always less than the width of `T`; one-byte types use a separate overload. |
+| 1689920 | `src/kademlia/node_id.cpp` `generate_prefix_mask` | Intentional: `(0xff << (8 - (bits & 7))) & 0xff` is 0 when `bits` is a multiple of 8, which is the correct mask byte. |
+| 1689973 | `src/enum_net.cpp` `parse_nl_address` | The two `IFA_LOCAL` branches differ (v6 adds the scope id); identical only after macro expansion of `rta_data`. |
+| 1690207 | `src/peer_connection.cpp` `get_peer_info` | Division is inside `else` of `if (p.pieces.empty())`. |
+| 1690310 | `src/utf8.cpp` `parse_utf8_codepoint` | Defensive: `case 1` and `sequence_len > 4` are unreachable after the early returns, but keep the switch complete. |
+| 1689871, 1690090, 1690227 | `src/torrent.cpp` `set_ssl_cert_buffer` | Asio `use_*` overloads report through `ec`, which is checked; the ignored return is the same error code. |
+| 1689930, 1690038, 1690055, 1690079, 1690106, 1690142, 1690155, 1690380, 1690391 | `upnp.cpp`, `udp_socket.cpp`, `natpmp.cpp`, `file.cpp`, `lsd.cpp` | Best-effort calls: socket options taken with `ignore_errors` or an `ec` that is handled, UDP sends whose loss is retried by the protocol, and `posix_fadvise` hints. |
+| 1690203 | `src/torrent.cpp` `pick_time_critical_block` | The ignored `pick_busy_blocks()` result is redundant: the caller tests `interesting_blocks.empty()` straight after. |
+| 1690374, 1690399 | `src/torrent.cpp`, `src/peer_connection.cpp` constructors | Every scalar has a default member initializer or is set in the constructor (checked mechanically against the class definitions). |
+| 1690416 | `include/libtorrent/aux_/session_udp_sockets.hpp` | `handler_storage` is raw handler storage, uninitialized by design. |
+
 ## Not yet reviewed
 
-The remaining first-party Medium/Low findings (null-dereference,
-unchecked library return, uninitialized field and performance reports in
-`src/` and `include/`) have not been triaged.
+- Unchecked return in `session_impl::external_address` (1690281) and
+  `ip_voter`'s `external_address` (1690322). Both functions only read cached
+  addresses and nothing ignored there looks harmful, but the export has no
+  line number; confirm the flagged call in the Coverity UI.
+- Overflowed constant in `bt_peer_connection::on_receive_impl` (1690235); the
+  flagged arithmetic is not identifiable from the export.
+- Low-impact findings (copy/move performance and similar) in `src/` and
+  `include/`.

@@ -666,11 +666,6 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 		ssl::set_server_name_callback(ssl::get_handle(m_peer_ssl_ctx), ssl_server_name_callback, this, ec);
 #endif // TORRENT_SSL_PEERS
 
-#ifndef TORRENT_DISABLE_DHT
-		m_next_dht_torrent = 0;
-#endif
-		m_next_lsd_torrent = 0;
-
 		m_global_class = m_classes.new_peer_class("global");
 		m_tcp_peer_class = m_classes.new_peer_class("tcp");
 		m_local_peer_class = m_classes.new_peer_class("local");
