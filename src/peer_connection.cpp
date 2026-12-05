@@ -483,8 +483,7 @@ namespace {
 			// to not trigger another one. This effectively defer
 			// the update until the current message queue is
 			// flushed
-			auto conn = self();
-			post(m_ios, [conn] { conn->wrap(&peer_connection::do_update_interest); });
+			post(m_ios, [conn = self()] { conn->wrap(&peer_connection::do_update_interest); });
 		}
 		m_need_interest_update = true;
 	}

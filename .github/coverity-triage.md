@@ -27,6 +27,7 @@ Status values:
 | 1690118 | `include/libtorrent/torrent_status.hpp` `active_duration`, `finished_duration`, `seeding_duration` | Real, minor. `std::chrono::seconds` has a defaulted constructor, so in a default-constructed `torrent_status` (whose constructor is `{}`) these counters were indeterminate, unlike every other field. `torrent::status()` always overwrites them, so only users who build their own `torrent_status` could read garbage. Now `= seconds{0}`, like `next_announce`; the deprecated ABI-1 `announce_interval` got the same initializer. No layout change. |
 | 1690365 | `include/libtorrent/aux_/chained_buffer.hpp` `buffer_t` | Hardening: `destruct_holder` and `move_holder` are always set by `init_buffer_entry()` right after `emplace_back()`/`emplace_front()`, so not a live bug. Now `= nullptr`. The `holder` storage stays uninitialized on purpose. |
 | 1690164 | `src/torrent.cpp` `connect_web_seed` | Removed `if (!c) return;` after `std::make_shared`, which throws instead of returning null. |
+| 1689918, 1690325 | `src/session_impl.cpp` `on_udp_packet`, `src/peer_connection.cpp` `update_interest` | Performance, on hot paths. The UDP re-arm lambda (run after every batch of packets) captured two `weak_ptr`s by copy, and its `std::move` of them was a no-op because the lambda was not `mutable`. Now init-captured by move. `update_interest` copied `self()` into the posted lambda; now init-captured. Saves atomic reference-count operations per packet batch and per interest update. |
 
 ## Third-party (exclude, do not patch)
 
@@ -188,6 +189,18 @@ positive; no code changes.
 | 1690374, 1690399 | `src/torrent.cpp`, `src/peer_connection.cpp` constructors | Every scalar has a default member initializer or is set in the constructor (checked mechanically against the class definitions). |
 | 1690416 | `include/libtorrent/aux_/session_udp_sockets.hpp` | `handler_storage` is raw handler storage, uninitialized by design. |
 
+## Low-impact performance reports (reviewed 2026-12-05)
+
+The two on hot paths are fixed (see "Fixed"). The other 62 are upstream code
+on paths where the copy is negligible, so changing them would only add merge
+conflicts with upstream.
+
+| CIDs | Report | Verdict |
+| --- | --- | --- |
+| 1202675, 1202686, 1689831, 1689851, 1689876, 1689894, 1690027, 1690046, 1690095, 1690161, 1690171, 1690192, 1690260, 1690300, 1690344, 1690357, 1690415 | Big parameter passed by value | Mostly the Asio idiom of taking completion handlers by value and moving them on (`proxy_base`, `utp_stream`, `polymorphic_socket` `async_read_some`/`async_write_some`). The rest are sink parameters moved into place (`add_torrent_alert`, tracker requests, `create_peer_connection`) on once-per-connection or once-per-announce paths. |
+| 1689828, 1689836, 1689837, 1689839, 1689849, 1689852, 1689873, 1689890, 1689914, 1689926, 1689933, 1689946, 1689952, 1689955, 1689957, 1689966, 1690005, 1690010, 1690029, 1690035, 1690039, 1690073, 1690082, 1690100, 1690128, 1690133, 1690163, 1690178, 1690187, 1690190, 1690204, 1690210, 1690223, 1690225, 1690241, 1690256, 1690269, 1690272, 1690283, 1690296, 1690312, 1690336, 1690428 | Variable copied when it could be moved | One-off copies of a `shared_ptr`, string or small vector per connection, announce, DHT request, resolver lookup or torrent load. None runs per block or per packet. |
+| 1690078, 1690147 | Use of auto that causes a copy | `on_choke` (once per choke message) and `resolver::on_lookup` (once per DNS lookup). |
+
 ## Not yet reviewed
 
 - Unchecked return in `session_impl::external_address` (1690281) and
@@ -196,5 +209,3 @@ positive; no code changes.
   line number; confirm the flagged call in the Coverity UI.
 - Overflowed constant in `bt_peer_connection::on_receive_impl` (1690235); the
   flagged arithmetic is not identifiable from the export.
-- Low-impact findings (copy/move performance and similar) in `src/` and
-  `include/`.

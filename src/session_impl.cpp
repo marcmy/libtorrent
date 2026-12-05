@@ -2878,7 +2878,7 @@ retry:
 		mgr.socket_drained();
 
 		ADD_OUTSTANDING_ASYNC("session_impl::on_udp_packet");
-		s->sock.async_read(make_handler([this, socket, ls, ssl](error_code const& e)
+		s->sock.async_read(make_handler([this, socket = std::move(socket), ls = std::move(ls), ssl](error_code const& e) mutable
 			{ this->on_udp_packet(std::move(socket), std::move(ls), ssl, e); }
 			, s->udp_handler_storage, *this));
 	}
