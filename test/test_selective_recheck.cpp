@@ -43,6 +43,7 @@ see LICENSE file.
 
 #ifdef TORRENT_WINDOWS
 #include "libtorrent/aux_/windows.hpp"
+#include "libtorrent/aux_/win_util.hpp"
 #include <winioctl.h>
 #endif
 
@@ -194,19 +195,33 @@ struct win_file
 	HANDLE h;
 };
 
-// the equivalent of "compact /c /exe:lzx"
+struct wofutil
+{
+	static constexpr char const* library_name = "Wofutil.dll";
+};
+
+// the equivalent of "compact /c /exe:lzx". Returns false if the volume doesn't
+// support it, which is the case when the WOF driver isn't attached to it
 bool wof_compress(std::string const& path)
 {
-	// WOF_EXTERNAL_INFO followed by FILE_PROVIDER_EXTERNAL_INFO_V1
-	std::array<ULONG, 5> in{{1, 2, 1, 1, 0}};
-	DWORD const fsctl_set_external_backing = 0x9030c;
+	using set_location_t = HRESULT(WINAPI*)(HANDLE, ULONG, PVOID, ULONG);
+	auto const set_location =
+		aux::get_library_procedure<wofutil, set_location_t>("WofSetFileDataLocation");
+	if (set_location == nullptr)
+		return false;
+
+	ULONG const wof_provider_file = 2;
+	// WOF_FILE_COMPRESSION_INFO_V1, the algorithm (LZX) and flags
+	std::array<ULONG, 2> info{{1, 0}};
 	win_file f(path, GENERIC_READ | GENERIC_WRITE);
-	DWORD ret = 0;
-	BOOL const ok = ::DeviceIoControl(
-		f.h, fsctl_set_external_backing, in.data(), DWORD(sizeof(in)), nullptr, 0, &ret, nullptr);
-	if (!ok)
-		std::printf("FSCTL_SET_EXTERNAL_BACKING: %d\n", int(::GetLastError()));
-	return ok != FALSE;
+	HRESULT const ret = set_location(f.h, wof_provider_file, info.data(), ULONG(sizeof(info)));
+	if (ret == HRESULT_FROM_WIN32(ERROR_INVALID_FUNCTION)
+		|| ret == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+		return false;
+	if (FAILED(ret))
+		std::printf("WofSetFileDataLocation: 0x%08x\n", unsigned(ret));
+	TEST_CHECK(SUCCEEDED(ret));
+	return true;
 }
 
 bool is_wof_compressed(std::string const& path)
@@ -242,7 +257,11 @@ void test_redownload_shared_piece(disk_io_constructor_type const& disk_io,
 	if (corrupt)
 		local[std::size_t(kept_size - 1)] ^= 1;
 	std::string const kept = make_files(dir, local, false);
-	TEST_CHECK(wof_compress(kept));
+	if (!wof_compress(kept))
+	{
+		std::printf("SKIPPED: WOF compression is not supported on this volume\n");
+		return;
+	}
 	TEST_CHECK(is_wof_compressed(kept));
 
 	{
