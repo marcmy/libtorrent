@@ -3066,7 +3066,7 @@ retry:
 						&& buf.back() == 'e'
 						&& listen_socket)
 					{
-						handled = m_dht->incoming_packet(listen_socket, packet.from, buf);
+						handled = m_dht->incoming_packet(std::move(listen_socket), packet.from, buf);
 					}
 #endif
 
