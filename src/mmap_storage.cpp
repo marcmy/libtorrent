@@ -755,6 +755,11 @@ mmap_storage::mmap_storage(
 			if (partfile_repair(piece))
 				return int(buf.size());
 
+#ifdef TORRENT_WINDOWS
+			if (compressed_file_has_data(sett, file_index, file_offset, {&buf, 1}, mode))
+				return int(buf.size());
+#endif
+
 			// invalidate our stat cache for this file, since
 			// we're writing to it
 			m_stat_cache.set_dirty(file_index);
@@ -877,7 +882,8 @@ mmap_storage::mmap_storage(
 				{
 					if (e == boost::system::errc::no_such_file_or_directory
 						|| e == boost::asio::error::eof
-						|| e == lt::errors::file_too_short)
+						|| e == lt::errors::file_too_short
+						|| e == lt::errors::partfile_missing_piece)
 					{
 						set_partfile_repair(piece, true);
 					}
@@ -1049,6 +1055,22 @@ mmap_storage::mmap_storage(
 			m_file_created.clear_bit(file);
 		}
 	}
+
+#ifdef TORRENT_WINDOWS
+	bool mmap_storage::compressed_file_has_data(settings_interface const& sett,
+		file_index_t const file,
+		std::int64_t const file_offset,
+		span<span<char const> const> const bufs,
+		aux::open_mode_t const mode) const
+	{
+		// if the file is already open for writing, this returns that handle, and
+		// the file is no longer compressed. If it can't be opened, let the write
+		// deal with it.
+		storage_error ignore;
+		auto const handle = open_file(sett, file, mode, ignore);
+		return handle && wof_file_has_data(handle->fd(), bufs, file_offset);
+	}
+#endif
 
 	// a wrapper around open_file_impl that, if it fails, makes sure the
 	// directories have been created and retries

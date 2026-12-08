@@ -179,6 +179,15 @@ namespace libtorrent::aux {
 		std::shared_ptr<aux::file_handle> open_file_impl(settings_interface const&
 			, file_index_t, aux::open_mode_t, storage_error&) const;
 
+#ifdef TORRENT_WINDOWS
+		// returns true if the file is WOF compressed and already has this data
+		bool compressed_file_has_data(settings_interface const&,
+			file_index_t,
+			std::int64_t file_offset,
+			span<span<char const> const> bufs,
+			aux::open_mode_t) const;
+#endif
+
 		bool use_partfile(file_index_t index) const;
 		void use_partfile(file_index_t index, bool b);
 
