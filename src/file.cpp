@@ -50,6 +50,7 @@ see LICENSE file.
 #include <climits> // for IOV_MAX
 #include <cstring>
 #include <memory> // for unique_ptr
+#include <vector>
 
 #include "libtorrent/assert.hpp"
 #include "libtorrent/aux_/throw.hpp"
@@ -329,6 +330,36 @@ namespace {
 			buf = buf.subspan(bytes_written);
 		}
 		return ret;
+	}
+
+	bool wof_file_has_data(handle_type const fd,
+		span<span<char const> const> const bufs,
+		std::int64_t file_offset)
+	{
+		// FSCTL_GET_EXTERNAL_BACKING is only defined by SDKs targeting Windows 10.
+		// It fails for files that are not backed by WOF. The output starts with
+		// WOF_EXTERNAL_INFO, i.e. the version followed by the provider.
+		DWORD const get_external_backing = 0x90310;
+		DWORD const wof_provider_file = 2;
+		DWORD info[16] = {};
+		DWORD info_size = 0;
+		if (::DeviceIoControl(
+				fd, get_external_backing, nullptr, 0, info, sizeof(info), &info_size, nullptr)
+				== FALSE
+			|| info_size < 2 * sizeof(DWORD) || info[1] != wof_provider_file)
+			return false;
+
+		std::vector<char> on_disk;
+		for (auto const& b : bufs)
+		{
+			on_disk.resize(std::size_t(b.size()));
+			error_code ec;
+			if (pread_all(fd, on_disk, file_offset, ec) != int(b.size()) || ec
+				|| !std::equal(b.begin(), b.end(), on_disk.begin()))
+				return false;
+			file_offset += b.size();
+		}
+		return true;
 	}
 
 #else

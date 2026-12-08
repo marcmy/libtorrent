@@ -98,6 +98,15 @@ pread_storage::pread_storage(
 		m_precomputed_v2.drop(piece);
 	}
 
+namespace {
+	// the data a read asked for is not on disk
+	bool is_missing_data(error_code const& e)
+	{
+		return e == boost::system::errc::no_such_file_or_directory || e == boost::asio::error::eof
+			|| e == lt::errors::file_too_short || e == lt::errors::partfile_missing_piece;
+	}
+}
+
 	void pread_storage::need_partfile()
 	{
 		std::lock_guard<std::mutex> l(m_part_file_mutex);
@@ -140,9 +149,7 @@ pread_storage::pread_storage(
 		, piece_index_t const piece, error_code const& e)
 	{
 		if (!m_v1 || !skipped_file(file)) return;
-		if (e == boost::system::errc::no_such_file_or_directory
-			|| e == boost::asio::error::eof
-			|| e == lt::errors::file_too_short)
+		if (is_missing_data(e))
 			set_partfile_repair(piece, true);
 	}
 
@@ -579,10 +586,7 @@ pread_storage::pread_storage(
 
 				if (e)
 				{
-					if (m_v1
-						&& (e == boost::system::errc::no_such_file_or_directory
-							|| e == boost::asio::error::eof
-							|| e == lt::errors::file_too_short))
+					if (m_v1 && is_missing_data(e))
 						set_partfile_repair(piece, true);
 
 					ec.ec = e;
@@ -634,7 +638,7 @@ pread_storage::pread_storage(
 			piece,
 			offset,
 			error,
-			[this, mode, flags, &sett](file_index_t const file_index,
+			[this, piece, mode, flags, &sett](file_index_t const file_index,
 				std::int64_t const file_offset,
 				span<span<char> const> const vec,
 				storage_error& ec) {
@@ -647,8 +651,7 @@ pread_storage::pread_storage(
 					return ret;
 				}
 
-				if (file_index < m_file_priority.end_index()
-					&& m_file_priority[file_index] == dont_download && use_partfile(file_index))
+				if (use_partfile_for_piece(file_index, piece))
 				{
 					TORRENT_ASSERT(m_part_file);
 
@@ -663,6 +666,9 @@ pread_storage::pread_storage(
 						int const r = m_part_file->read(b, map.piece, map.start, e);
 						if (e)
 						{
+							if (m_v1 && is_missing_data(e))
+								set_partfile_repair(piece, true);
+
 							ec.ec = e;
 							ec.file(file_index);
 							ec.operation = operation_t::partfile_read;
@@ -676,7 +682,10 @@ pread_storage::pread_storage(
 
 				auto handle = open_file(sett, file_index, mode, ec);
 				if (ec)
+				{
+					mark_auxiliary_read_failure(file_index, piece, ec.ec);
 					return -1;
+				}
 
 				// set this unconditionally in case the upper layer would like to treat
 				// short reads as errors
@@ -685,6 +694,7 @@ pread_storage::pread_storage(
 				int const ret = preadv_all(handle->fd(), vec, file_offset, ec.ec);
 				if (ec.ec)
 				{
+					mark_auxiliary_read_failure(file_index, piece, ec.ec);
 					ec.file(file_index);
 					return ret;
 				}
@@ -734,6 +744,11 @@ pread_storage::pread_storage(
 
 			if (partfile_repair(piece))
 				return bufs_size(bufs);
+
+#ifdef TORRENT_WINDOWS
+			if (compressed_file_has_data(sett, file_index, file_offset, bufs, mode))
+				return bufs_size(bufs);
+#endif
 
 			// invalidate our stat cache for this file, since
 			// we're writing to it
@@ -802,6 +817,11 @@ pread_storage::pread_storage(
 			if (partfile_repair(piece))
 				return int(buf.size());
 
+#ifdef TORRENT_WINDOWS
+			if (compressed_file_has_data(sett, file_index, file_offset, {&buf, 1}, mode))
+				return int(buf.size());
+#endif
+
 			// invalidate our stat cache for this file, since
 			// we're writing to it
 			m_stat_cache.set_dirty(file_index);
@@ -859,9 +879,7 @@ pread_storage::pread_storage(
 
 				if (e)
 				{
-					if (e == boost::system::errc::no_such_file_or_directory
-						|| e == boost::asio::error::eof
-						|| e == lt::errors::file_too_short)
+					if (is_missing_data(e))
 						set_partfile_repair(piece, true);
 
 					ec.ec = e;
@@ -966,6 +984,22 @@ pread_storage::pread_storage(
 			m_file_created.clear_bit(file);
 		}
 	}
+
+#ifdef TORRENT_WINDOWS
+	bool pread_storage::compressed_file_has_data(settings_interface const& sett,
+		file_index_t const file,
+		std::int64_t const file_offset,
+		span<span<char const> const> const bufs,
+		aux::open_mode_t const mode) const
+	{
+		// if the file is already open for writing, this returns that handle, and
+		// the file is no longer compressed. If it can't be opened, let the write
+		// deal with it.
+		storage_error ignore;
+		auto const handle = open_file(sett, file, mode, ignore);
+		return handle && wof_file_has_data(handle->fd(), bufs, file_offset);
+	}
+#endif
 
 	// a wrapper around open_file_impl that, if it fails, makes sure the
 	// directories have been created and retries
