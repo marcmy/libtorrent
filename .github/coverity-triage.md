@@ -203,6 +203,25 @@ conflicts with upstream.
 | 1689828, 1689836, 1689837, 1689839, 1689849, 1689852, 1689873, 1689890, 1689914, 1689926, 1689933, 1689946, 1689952, 1689955, 1689957, 1689966, 1690005, 1690010, 1690029, 1690035, 1690039, 1690073, 1690082, 1690100, 1690128, 1690133, 1690163, 1690178, 1690187, 1690190, 1690204, 1690210, 1690223, 1690225, 1690241, 1690256, 1690269, 1690272, 1690283, 1690296, 1690312, 1690336, 1690428 | Variable copied when it could be moved | One-off copies of a `shared_ptr`, string or small vector per connection, announce, DHT request, resolver lookup or torrent load. None runs per block or per packet. |
 | 1690078, 1690147 | Use of auto that causes a copy | `on_choke` (once per choke message) and `resolver::on_lookup` (once per DNS lookup). |
 
+## Still reported after the fixes (build 856627, reviewed 2026-12-08)
+
+Build 856627 analysed `340354329`, which has every fix above. Coverity marks
+a defect fixed only when all of its events go away, so these reports now point
+at other events in the same functions.
+
+| CID | Location | Verdict |
+| --- | --- | --- |
+| 1689918 | `src/session_impl.cpp` `on_udp_packet` | Fixed (second part). The re-arm lambda's copies were removed earlier. The remaining event was `listen_socket` copied into the `listen_socket_handle` for every DHT packet; it is now moved, because it is not used afterwards. |
+| 1690157 | `src/session_impl.cpp` `session_impl()` | Intentional. The remaining members are `m_tick_handler_storage`, `m_abort_handler_storage` and `m_submit_jobs_handler_storage`. Their `.bytes` arrays are raw, aligned storage for completion handlers, which construct objects in them with placement new. |
+| 1690287 | `src/torrent.cpp` `force_recheck` | False positive. The trace says `update_state_timers()` dereferences a null `m_picker`, but it only calls `is_seed()` and `is_finished()`, and both check `m_picker` / `has_picker()` first. The real bug in this function was fixed earlier. |
+| 1690340 | `src/mmap_disk_io.cpp` `add_job` | False positive. `m_abort` is written in `abort()` and read in `add_job()`, and both run on the network thread. `abort()` takes `m_job_mutex` only to make setting the flag and checking the disk thread count one atomic step for the disk threads, which never read `m_abort` without the lock. |
+
+## New in build 856627
+
+| CID | Location | Verdict |
+| --- | --- | --- |
+| 1692694 | `src/http_connection.cpp` `start` | False positive. Introduced upstream by `37daf4b98`, which made `create_socket()` return early, without a socket, when the SSL context has expired. That path also sets `ec`, and `start()` returns as soon as `ec` is set, so `connect()` is only reached once `m_sock` has been created by `std::make_unique`. |
+
 ## Not yet reviewed
 
-Nothing outstanding as of the 2026-12-05 scan.
+Nothing outstanding as of build 856627.
