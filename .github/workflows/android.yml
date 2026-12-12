@@ -4,9 +4,11 @@ on:
    push:
       branches: [ RC_2_1, master ]
       paths-ignore:
+         - '.github/coverity-triage.md'
          - bindings/python/**
    pull_request:
       paths-ignore:
+         - '.github/coverity-triage.md'
          - bindings/python/**
 
 concurrency:
@@ -26,7 +28,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: true
            fetch-depth: 1
@@ -80,7 +82,7 @@ jobs:
 
       steps:
       - name: checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
            submodules: recursive
 

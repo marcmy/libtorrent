@@ -1,0 +1,68 @@
+name: "CodeQL"
+
+on:
+  workflow_dispatch:
+  push:
+    paths-ignore:
+      - '.github/coverity-triage.md'
+    branches: [ custom/qbittorrent-2.1, master ]
+  pull_request:
+    paths-ignore:
+      - '.github/coverity-triage.md'
+  schedule:
+    - cron: "3 12 * * 2"
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [ cpp, python, actions ]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          filter: tree:0
+
+      - name: Install Packages (cpp)
+        if: ${{ matrix.language == 'cpp' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libboost-all-dev libssl-dev ninja-build
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          queries: +security-and-quality
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Build libtorrent (cpp)
+        if: ${{ matrix.language == 'cpp' }}
+        run: |
+          cmake \
+            -Dbuild_examples=OFF \
+            -Dbuild_tests=OFF \
+            -Dbuild_tools=OFF \
+            -Dwebtorrent=OFF \
+            -GNinja .
+          cmake --build . --target torrent-rasterbar
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{ matrix.language }}"
