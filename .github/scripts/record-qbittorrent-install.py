@@ -3,8 +3,8 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 
 MANIFEST = "libtorrent-ci.json"
 CONFIG = "windows-x64-msvc-relwithdebinfo-cxx20-static-md-cfg-webtorrent-no-deprecated-v1"
