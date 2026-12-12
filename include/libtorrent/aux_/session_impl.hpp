@@ -1307,7 +1307,7 @@ namespace aux {
 			// round-robin fashion. All torrents are cycled through
 			// within the LSD announce interval (which defaults to
 			// 5 minutes)
-			std::size_t m_next_lsd_torrent;
+			std::size_t m_next_lsd_torrent = 0;
 
 			// torrents have recently been added to the session should be
 			// announced to LSD as soon as possible. Such torrents are
@@ -1328,7 +1328,7 @@ namespace aux {
 			// round-robin fashion. All torrents are cycled through
 			// within the DHT announce interval (which defaults to
 			// 15 minutes)
-			std::size_t m_next_dht_torrent;
+			std::size_t m_next_dht_torrent = 0;
 
 			// torrents that don't have any peers
 			// when added should be announced to the DHT

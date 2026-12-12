@@ -1171,6 +1171,41 @@ bool is_i2p_torrent(add_torrent_params const& p)
 		}
 	}
 
+	void torrent::partfile_read_failed(piece_index_t const piece)
+	{
+		if (m_abort || !valid_metadata()
+			|| piece < piece_index_t{0}
+			|| piece >= m_torrent_file->end_piece())
+			return;
+
+		bool const was_finished = is_finished();
+
+		// Materialize the full ownership map before dropping m_have_all,
+		// then remove this piece from picker and file-progress together.
+		if (m_seed_mode) leave_seed_mode(seed_mode_t::skip_checking);
+		need_picker();
+		if (!m_picker->have_piece(piece)) return;
+
+		m_file_progress.lost_piece(m_torrent_file->layout(), piece);
+		m_picker->we_dont_have(piece);
+		set_have_all(false);
+
+		// m_state == seeding makes is_seed() true by itself. Once an owned
+		// piece is invalidated, leave that state before the normal finished ->
+		// downloading transition logic runs.
+		if (m_state == torrent_status::seeding)
+			set_state(m_picker->is_finished()
+				? torrent_status::finished
+				: torrent_status::downloading);
+
+		update_gauge();
+
+		set_need_save_resume(torrent_handle::if_download_progress);
+		update_peer_interest(was_finished);
+		state_updated();
+		update_want_peers();
+	}
+
 	void torrent::handle_disk_error(string_view job_name
 		, storage_error const& error
 		, peer_connection* c
@@ -1385,11 +1420,9 @@ bool is_i2p_torrent(add_torrent_params const& p)
 
 		INVARIANT_CHECK;
 
-		// if we have all pieces we should not have a picker
-		// unless we're in suggest mode
-		TORRENT_ASSERT(!m_have_all
-			|| settings().get_int(settings_pack::suggest_mode)
-			== settings_pack::suggest_read_cache);
+		// m_have_all may be materialized into a picker temporarily when a
+		// previously-owned piece must be invalidated (e.g. selective recheck).
+		// pp->we_have_all() below preserves every unrelated piece.
 
 		auto pp = std::make_unique<piece_picker>(m_torrent_file->total_size()
 			, m_torrent_file->piece_length());
@@ -2153,7 +2186,19 @@ bool is_i2p_torrent(add_torrent_params const& p)
 		}
 
 		set_state(torrent_status::checking_resume_data);
+		check_resume_data();
 
+		update_want_peers();
+		update_want_tick();
+
+		// this will remove the piece picker, if we're done with it
+		maybe_done_flushing();
+
+		m_torrent_initialized = true;
+	}
+
+	void torrent::check_resume_data()
+	{
 		aux::vector<std::string, file_index_t> links;
 #ifndef TORRENT_DISABLE_MUTABLE_TORRENTS
 		if (!m_torrent_file->similar_torrents().empty()
@@ -2214,14 +2259,6 @@ bool is_i2p_torrent(add_torrent_params const& p)
 		{
 			on_resume_data_checked({}, storage_error{});
 		}
-
-		update_want_peers();
-		update_want_tick();
-
-		// this will remove the piece picker, if we're done with it
-		maybe_done_flushing();
-
-		m_torrent_initialized = true;
 	}
 
 	bt_peer_connection* torrent::find_introducer(tcp::endpoint const& ep) const
@@ -2298,6 +2335,21 @@ bool is_i2p_torrent(add_torrent_params const& p)
 			handle_disk_error("check_resume_data", error);
 			auto_managed(false);
 			pause();
+			if (m_add_torrent_params
+				&& aux::contains_resume_data(*m_add_torrent_params)
+				&& m_ses.alerts().should_post<fastresume_rejected_alert>())
+			{
+				m_ses.alerts().emplace_alert<fastresume_rejected_alert>(get_handle()
+					, error.ec, resolve_filename(error.file()), error.operation);
+			}
+
+			set_state(torrent_status::checking_files);
+
+			// A disk outage must not consume the original resume data or start
+			// a full check. Retain it for saving while offline and retrying once
+			// the storage is accessible again.
+			m_need_save_resume_data = need_save_resume_data;
+			return;
 		}
 
 		state_updated();
@@ -2546,6 +2598,13 @@ bool is_i2p_torrent(add_torrent_params const& p)
 			|| m_state == torrent_status::checking_resume_data)
 			return;
 
+		// An explicit recheck replaces retained resume state with a full check.
+		// Prevent clear_error() from scheduling a resume-data retry as well.
+		// Only an initialized torrent can take that retry path. For one that
+		// isn't, clear_error() calls init() instead, which dereferences
+		// m_add_torrent_params, so it must be kept.
+		if (m_add_torrent_params && has_error() && m_torrent_initialized)
+			m_add_torrent_params.reset();
 		clear_error();
 
 		disconnect_all(errors::stopping_torrent, operation_t::bittorrent);
@@ -7575,7 +7634,6 @@ bool trigger_announce(aux::session_interface& ses,
 		};
 
 		auto c = std::make_shared<web_peer_connection>(pack, *web);
-		if (!c) return;
 
 #if TORRENT_USE_ASSERTS
 		c->m_in_constructor = false;
@@ -7922,6 +7980,12 @@ bool trigger_announce(aux::session_interface& ses,
 
 			if (m_seed_mode)
 				ret.verified_pieces = m_verified;
+		}
+		else if (m_add_torrent_params && !m_files_checked)
+		{
+			ret.have_pieces = m_add_torrent_params->have_pieces;
+			ret.verified_pieces = m_add_torrent_params->verified_pieces;
+			ret.unfinished_pieces = m_add_torrent_params->unfinished_pieces;
 		}
 
 		// write renamed files
@@ -10205,6 +10269,16 @@ namespace {
 
 		// if the error happened during initialization, try again now
 		if (!m_torrent_initialized && valid_metadata()) init();
+		else if (m_add_torrent_params
+			&& (m_state == torrent_status::checking_resume_data || m_state == torrent_status::checking_files))
+		{
+			// Discard cached missing-file results before retrying the retained
+			// resume data. Fence the release before the new verification job.
+			m_ses.disk_thread().async_release_files(m_storage);
+			set_state(torrent_status::checking_resume_data);
+			check_resume_data();
+			return;
+		}
 		if (!checking_files && should_check_files())
 			start_checking();
 	}
@@ -11198,7 +11272,10 @@ namespace {
 		}
 #endif // TORRENT_DEBUG_STREAMING
 
-		if (!m_time_critical_pieces.empty() && !upload_mode() && are_files_checked())
+		// request_time_critical_pieces() needs the piece picker. It may be gone
+		// (e.g. handle_inconsistent_hashes() drops it while deadlines are still
+		// set); it's recreated on demand, and the deadlines are served then
+		if (!m_time_critical_pieces.empty() && !upload_mode() && are_files_checked() && has_picker())
 		{
 			request_time_critical_pieces();
 		}

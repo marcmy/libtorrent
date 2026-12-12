@@ -272,6 +272,19 @@ namespace boost {
 
 namespace libtorrent::aux {
 
+namespace {
+
+	// make sure v can hold n elements, growing the capacity geometrically.
+	// std::vector::reserve() allocates exactly what's asked for, so reserving
+	// one more slot at a time reallocates (and copies) on every call
+	template <typename Vec>
+	void reserve_at_least(Vec& v, std::size_t const n)
+	{
+		if (v.capacity() >= n) return;
+		v.reserve(std::max(n, v.capacity() * 2));
+	}
+}
+
 #if defined TORRENT_ASIO_DEBUGGING
 	std::map<std::string, async_t> _async_ops;
 	std::deque<wakeup_t> _wakeups;
@@ -861,11 +874,6 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 		ssl::set_server_name_callback(ssl::get_handle(m_peer_ssl_ctx), ssl_server_name_callback, this, ec);
 #endif // TORRENT_SSL_PEERS
 
-#ifndef TORRENT_DISABLE_DHT
-		m_next_dht_torrent = 0;
-#endif
-		m_next_lsd_torrent = 0;
-
 		m_global_class = m_classes.new_peer_class("global");
 		m_tcp_peer_class = m_classes.new_peer_class("tcp");
 		m_local_peer_class = m_classes.new_peer_class("local");
@@ -1375,7 +1383,7 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 
 		// removing a peer may not throw an exception, so prepare for this
 		// connection to be added to the undead peers now.
-		m_undead_peers.reserve(m_undead_peers.size() + m_connections.size() + 1);
+		reserve_at_least(m_undead_peers, m_undead_peers.size() + m_connections.size() + 1);
 		m_connections.insert(c);
 
 		TORRENT_ASSERT_VAL(m_undead_peers.capacity() >= m_connections.size()
@@ -3070,7 +3078,7 @@ retry:
 						&& buf.back() == 'e'
 						&& listen_socket)
 					{
-						handled = m_dht->incoming_packet(listen_socket, packet.from, buf);
+						handled = m_dht->incoming_packet(std::move(listen_socket), packet.from, buf);
 					}
 #endif
 
@@ -3138,7 +3146,7 @@ retry:
 		mgr.socket_drained();
 
 		ADD_OUTSTANDING_ASYNC("session_impl::on_udp_packet");
-		s->sock.async_read(make_handler([this, socket, ls, ssl](error_code const& e)
+		s->sock.async_read(make_handler([this, socket = std::move(socket), ls = std::move(ls), ssl](error_code const& e) mutable
 			{ this->on_udp_packet(std::move(socket), std::move(ls), ssl, e); }
 			, s->udp_handler_storage, *this));
 	}
@@ -3617,7 +3625,7 @@ retry:
 			TORRENT_ASSERT(!c->m_in_constructor);
 			// removing a peer may not throw an exception, so prepare for this
 			// connection to be added to the undead peers now.
-			m_undead_peers.reserve(m_undead_peers.size() + m_connections.size() + 1);
+			reserve_at_least(m_undead_peers, m_undead_peers.size() + m_connections.size() + 1);
 			m_connections.insert(c);
 			c->start();
 		}

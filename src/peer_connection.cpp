@@ -488,8 +488,7 @@ namespace {
 			// to not trigger another one. This effectively defer
 			// the update until the current message queue is
 			// flushed
-			auto conn = self();
-			post(m_ios, [conn] { conn->wrap(&peer_connection::do_update_interest); });
+			post(m_ios, [conn = self()] { conn->wrap(&peer_connection::do_update_interest); });
 		}
 		m_need_interest_update = true;
 	}
@@ -5738,6 +5737,24 @@ namespace {
 			if (!t)
 			{
 				disconnect(error.ec, operation_t::file_read);
+				return;
+			}
+
+			bool const missing_partfile = error.operation == operation_t::partfile_read
+				&& (error.ec == boost::system::errc::no_such_file_or_directory
+					|| error.ec == boost::asio::error::eof
+					|| error.ec == errors::file_too_short
+					|| error.ec == errors::partfile_missing_piece);
+			if (missing_partfile)
+			{
+				// Missing auxiliary backing is a recoverable local condition, not a
+				// peer or disk failure. Demote the piece and reject this request while
+				// the part-file recovery path rebuilds the skipped ranges. Do not emit
+				// file_error_alert or count this toward peer disconnection.
+				t->partfile_read_failed(r.piece);
+				write_dont_have(r.piece);
+				write_reject_request(r);
+				m_disk_read_failures = 0;
 				return;
 			}
 

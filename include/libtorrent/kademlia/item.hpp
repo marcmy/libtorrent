@@ -95,8 +95,8 @@ public:
 private:
 	entry m_value;
 	std::string m_salt;
-	public_key m_pk;
-	signature m_sig;
+	public_key m_pk{};
+	signature m_sig{};
 	sequence_number m_seq{0};
 	bool m_mutable = false;
 };

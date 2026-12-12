@@ -485,9 +485,11 @@ posix_storage::~posix_storage()
 			}
 		}
 
+		// Own the file before seeking so every error path closes it.
+		file_pointer file{f};
 		if (offset != 0)
 		{
-			if (portable_fseeko(f, offset, SEEK_SET) != 0)
+			if (portable_fseeko(file.file(), offset, SEEK_SET) != 0)
 			{
 				ec.ec.assign(errno, generic_category());
 				ec.file(idx);
@@ -496,7 +498,7 @@ posix_storage::~posix_storage()
 			}
 		}
 
-		return file_pointer{f};
+		return file;
 	}
 
 	bool posix_storage::use_partfile(file_index_t const index) const

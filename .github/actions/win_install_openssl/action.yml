@@ -50,7 +50,7 @@ runs:
     # ABI depends on the compiler and vcpkg revision it ships.
     - name: Cache vcpkg binaries
       if: inputs.architecture == 'x86'
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       id: cache-openssl
       with:
         path: ~\AppData\Local\vcpkg\archives
@@ -60,14 +60,17 @@ runs:
     - name: Install OpenSSL with vcpkg
       if: inputs.architecture == 'x86'
       shell: pwsh
+      env:
+        OPENSSL_ARCHITECTURE: ${{ inputs.architecture }}
+        OPENSSL_LINKING: ${{ inputs.linking }}
       run: |
         cd tools
-        switch("${{ inputs.linking }}") {
+        switch ($env:OPENSSL_LINKING) {
           "dynamic" { $Linking = "" }
           default { $Linking = "-static" }
         }
-        vcpkg install --triplet="${{ inputs.architecture }}-windows$Linking"
-        New-Item -Path "C:\Program Files\OpenSSL\lib" -ItemType SymbolicLink -Value "C:\vcpkg\packages\openssl_${{ inputs.architecture }}-windows$Linking\lib\"
+        vcpkg install --triplet="$($env:OPENSSL_ARCHITECTURE)-windows$Linking"
+        New-Item -Path "C:\Program Files\OpenSSL\lib" -ItemType SymbolicLink -Value "C:\vcpkg\packages\openssl_$($env:OPENSSL_ARCHITECTURE)-windows$Linking\lib\"
     - name: Check OpenSSL
       shell: pwsh
       run: |
