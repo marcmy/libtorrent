@@ -10,9 +10,8 @@ MANIFEST = "libtorrent-ci.json"
 CONFIG = "windows-x64-msvc-relwithdebinfo-cxx20-static-md-cfg-webtorrent-no-deprecated-v1"
 
 
-def sha256(path):
-    with open(path, "rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
+def normalized_header_sha256(path):
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def compatibility(args):
@@ -33,8 +32,8 @@ def compatibility(args):
         "config": CONFIG,
         "msvc": msvc,
         "sdk": sdk,
-        "boost_version_header": sha256(args.boost / "boost/version.hpp"),
-        "asio_reactor": sha256(args.boost / "boost/asio/detail/impl/select_reactor.ipp"),
+        "boost_version_header": normalized_header_sha256(args.boost / "boost/version.hpp"),
+        "asio_reactor": normalized_header_sha256(args.boost / "boost/asio/detail/impl/select_reactor.ipp"),
     }
 
 
