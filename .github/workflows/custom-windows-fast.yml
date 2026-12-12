@@ -114,8 +114,6 @@ jobs:
         with:
           path: ${{ env.boost_path }}
           key: boost-windows-msvc-1.91.0-asio-shutdown-v1
-          restore-keys: |
-            boost-windows-msvc-1.91.0
 
       - name: Install Boost headers
         if: steps.boost-cache.outputs.cache-hit != 'true'
@@ -132,7 +130,12 @@ jobs:
             curl -L -o "${{ runner.temp }}/boost.tar.gz" "$fallbackUrl"
             tar -xf "${{ runner.temp }}/boost.tar.gz" -C "${{ github.workspace }}/.."
           }
-          move "${{ github.workspace }}/../boost_*" "${{ env.boost_path }}"
+          # A cache miss must stage a fresh tree, never nest it in a restored one.
+          if (Test-Path "${{ env.boost_path }}")
+          {
+            throw "Boost staging target already exists on a cache miss."
+          }
+          Move-Item -LiteralPath "${{ github.workspace }}/../boost_${{ env.boost_archive_version }}" -Destination "${{ env.boost_path }}"
           cd "${{ env.boost_path }}"
           ${{ env.vcpkg_path }}/installed/${{ env.vcpkg_triplet }}/tools/boost-build/b2.exe `
             stage `
