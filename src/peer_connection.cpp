@@ -2917,6 +2917,33 @@ namespace {
 			return;
 		}
 
+		// the check may be hashing this piece, and writing to it would break
+		// the async_hash() contract of disk_interface. Nothing is requested
+		// while checking, so this is a block requested before the metadata
+		// was received, or an unsolicited one
+		if (!t->are_files_checked())
+		{
+#if TORRENT_USE_ASSERTS
+			TORRENT_ASSERT_VAL(m_received_in_piece == p.length, m_received_in_piece);
+			m_received_in_piece = 0;
+#endif
+			piece_block const blk(p.piece, p.start / t->block_size());
+			auto const it =
+				std::find_if(m_download_queue.begin(), m_download_queue.end(), aux::has_block(blk));
+			if (it != m_download_queue.end())
+			{
+				// a requested block would also be in the piece picker
+				TORRENT_ASSERT(it->not_wanted);
+				if (!it->not_wanted && t->has_picker())
+					t->picker().abort_download(blk, peer_info_struct());
+				m_download_queue.erase(it);
+				if (m_download_queue.empty())
+					m_counters.inc_stats_counter(counters::num_peers_down_requests, -1);
+			}
+			t->add_redundant_bytes(p.length, aux::waste_reason::piece_unknown);
+			return;
+		}
+
 		time_point const now = clock_type::now();
 
 		t->need_picker();
@@ -3084,20 +3111,6 @@ namespace {
 //		std::fprintf(stderr, "peer_connection mark_as_writing peer: %p piece: %d block: %d\n"
 //			, peer_info_struct(), block_finished.piece_index, block_finished.block_index);
 		picker.mark_as_writing(block_finished, peer_info_struct());
-
-		// this is for a future per-block request feature
-#if 0
-		if (t->info_hashes().has_v2())
-		{
-			t->picker().started_hash_job(p.piece);
-			m_disk_thread.async_hash2(t->storage(), p.piece, p.start, {}
-				, [conn = self(), p](piece_index_t, sha256_hash const& h, storage_error const& e)
-			{
-				conn->wrap(&peer_connection::on_hash2_complete, e, p, h);
-			});
-			m_ses.deferred_submit_jobs();
-		}
-#endif
 
 		TORRENT_ASSERT(picker.num_peers(block_finished) == 0);
 		// if we requested this block from other peers, cancel it now

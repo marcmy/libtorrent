@@ -1526,8 +1526,7 @@ bool is_i2p_torrent(add_torrent_params const& p)
 
 	// TODO: 3 there's some duplication between this function and
 	// peer_connection::incoming_piece(). is there a way to merge something?
-	void torrent::add_piece(piece_index_t const piece, char const* data
-		, add_piece_flags_t const flags)
+	void torrent::add_piece(piece_index_t const piece, char const* data, add_piece_flags_t)
 	{
 		TORRENT_ASSERT(is_single_thread());
 
@@ -1554,8 +1553,7 @@ bool is_i2p_torrent(add_torrent_params const& p)
 
 		need_picker();
 
-		if (picker().have_piece(piece)
-			&& !(flags & torrent_handle::overwrite_existing))
+		if (picker().have_piece(piece))
 			return;
 
 		peer_request p;
@@ -1568,20 +1566,9 @@ bool is_i2p_torrent(add_torrent_params const& p)
 		{
 			piece_block const block(piece, i);
 
-			bool const finished = picker().is_finished(block);
-
-			// if this block is already finished, only resume if we have the
-			// flag set to overwrite existing data.
-			if (!(flags & torrent_handle::overwrite_existing) && finished)
-				continue;
-
-			bool const downloaded = picker().is_downloaded(block);
-
-			// however, if the block is downloaded by not written to disk yet,
-			// we can't (easily) replace it. We would have to synchronize with
-			// the disk in a clear_piece() call. Instead, just ignore such
-			// blocks.
-			if (downloaded && !finished)
+			// overwriting a block would require an async_clear_piece() first,
+			// overwrite_existing is not worth that complexity
+			if (picker().is_downloaded(block))
 				continue;
 
 			p.length = std::min(piece_size - p.start, block_size());
@@ -2531,6 +2518,23 @@ bool is_i2p_torrent(add_torrent_params const& p)
 					need_picker();
 
 					const int num_bits = std::min(num_blocks_per_piece, int(blocks.size()));
+
+					// the resumed check will hash a complete piece. Verifying it
+					// here too would issue a second async_hash() for it, and
+					// marking its blocks finished would leave it stuck if the
+					// check fails it. A partial piece is never hashed here, and
+					// the check failing it leaves the picker alone, so its
+					// finished blocks are kept
+					if (should_start_full_check && piece >= m_checking_piece)
+					{
+						int const payload_blocks = m_picker->payload_blocks_in_piece(piece);
+						bool complete = payload_blocks <= num_bits;
+						for (int k = 0; complete && k < payload_blocks; ++k)
+							complete = blocks.get_bit(k);
+						if (complete)
+							continue;
+					}
+
 					for (int k = 0; k < num_bits; ++k)
 					{
 						if (blocks.get_bit(k))
@@ -11271,7 +11275,7 @@ namespace {
 		// request_time_critical_pieces() needs the piece picker. It may be gone
 		// (e.g. handle_inconsistent_hashes() drops it while deadlines are still
 		// set); it's recreated on demand, and the deadlines are served then
-		if (!m_time_critical_pieces.empty() && !upload_mode() && has_picker())
+		if (!m_time_critical_pieces.empty() && !upload_mode() && are_files_checked() && has_picker())
 		{
 			request_time_critical_pieces();
 		}
@@ -11946,6 +11950,7 @@ namespace {
 	{
 		TORRENT_ASSERT(is_single_thread());
 		TORRENT_ASSERT(!upload_mode());
+		TORRENT_ASSERT(are_files_checked());
 
 		// build a list of peers and sort it by download_queue_time
 		// we use this sorted list to determine which peer we should
