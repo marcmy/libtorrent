@@ -113,7 +113,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.boost_path }}
-          key: boost-windows-msvc-1.91.0
+          key: boost-windows-msvc-1.91.0-asio-shutdown-v1
 
       - name: Install Boost headers
         if: steps.boost-cache.outputs.cache-hit != 'true'
@@ -130,13 +130,22 @@ jobs:
             curl -L -o "${{ runner.temp }}/boost.tar.gz" "$fallbackUrl"
             tar -xf "${{ runner.temp }}/boost.tar.gz" -C "${{ github.workspace }}/.."
           }
-          move "${{ github.workspace }}/../boost_*" "${{ env.boost_path }}"
+          # A cache miss must stage a fresh tree, never nest it in a restored one.
+          if (Test-Path "${{ env.boost_path }}")
+          {
+            throw "Boost staging target already exists on a cache miss."
+          }
+          Move-Item -LiteralPath "${{ github.workspace }}/../boost_${{ env.boost_archive_version }}" -Destination "${{ env.boost_path }}"
           cd "${{ env.boost_path }}"
           ${{ env.vcpkg_path }}/installed/${{ env.vcpkg_triplet }}/tools/boost-build/b2.exe `
             stage `
             toolset=msvc `
             --stagedir=.\ `
             --with-headers
+
+      - name: Apply the qBittorrent Boost.Asio shutdown fallback
+        shell: pwsh
+        run: ./.github/scripts/patch-boost-asio.ps1 -BoostRoot "${{ env.boost_path }}"
 
       - name: Configure
         run: |
@@ -208,6 +217,20 @@ jobs:
             build/tools/checking_io_benchmark.exe
             build/tools/checking_io_benchmark.pdb
             tools/run_checking_matrix.ps1
+
+      # Do not publish the synthetic pull_request merge as the PR head.
+      - name: Record qBittorrent install compatibility
+        if: github.event_name == 'push' && github.ref == 'refs/heads/custom/qbittorrent-2.1'
+        run: python .github/scripts/record-qbittorrent-install.py --commit "${{ github.sha }}" --vcpkg "${{ steps.vcpkg-revision.outputs.sha }}" --triplet "${{ env.vcpkg_triplet }}" --boost "${{ env.boost_path }}" --install "${{ github.workspace }}/install"
+
+      - name: Upload qBittorrent-compatible install
+        if: github.event_name == 'push' && github.ref == 'refs/heads/custom/qbittorrent-2.1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qbittorrent-libtorrent-install-x64-${{ github.sha }}
+          path: install/
+          if-no-files-found: error
+          retention-days: 7
 
   dispatch-qbittorrent:
     name: Trigger qBittorrent build
