@@ -29,7 +29,7 @@ repos:
     -   id: check-symlinks
     -   id: check-toml
 - repo: https://github.com/pappasam/toml-sort
-  rev: v0.24.4
+  rev: v0.26.0
   hooks:
   - id: toml-sort
     args: [--all, --in-place]
