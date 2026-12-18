@@ -1274,9 +1274,8 @@ bool is_i2p_torrent(add_torrent_params const& p)
 
 	void torrent::handle_inconsistent_hashes(piece_index_t const piece)
 	{
-		auto const file_slices = torrent_file().map_block(piece, 0, 0);
-		file_index_t const file = file_slices.empty() ? torrent_status::error_file_none : file_slices[0].file_index;
-		set_error(errors::torrent_inconsistent_hashes, file);
+		set_error(errors::torrent_inconsistent_hashes,
+			torrent_file().layout().file_index_at_piece(piece));
 		// if this is a hybrid torrent, we may have marked some more pieces
 		// as "have" but not yet validated them against the v2 hashes. At
 		// this point, just assume we have no pieces
@@ -7770,8 +7769,8 @@ bool trigger_announce(aux::session_interface& ses,
 	{
 		if (!m_hash_picker) return;
 		m_hash_picker->hashes_rejected(req);
-		// we need to poke all of the v2 peers in case there are no other
-		// outstanding hash requests
+		// the rejected request stays ineligible until min_request_interval has
+		// passed, so this can only issue other pending hash requests
 		for (auto* peer : m_connections)
 		{
 			if (peer->type() != connection_type::bittorrent) continue;
@@ -13388,19 +13387,33 @@ namespace {
 					, local_endpoint, hash_version, r.url, ec);
 			}
 		}
+		// if the tracker that failed was high-priority, make the next attempt high priority as well
+		bool const high_priority = bool(r.kind & tracker_request::high_priority);
+		if (r.event == event_t::stopped)
+		{
+			announce_with_tracker(r.event, high_priority);
+			return;
+		}
+
+		// every announce pass visits all trackers and endpoints. Failures tend
+		// to arrive in bursts (one per tracker and listen socket), so coalesce
+		// them into a single pass. A burst comes from one announce pass, so its
+		// failures share the same priority
+		m_deferred_reannounce.post_deferred(
+			m_ses.get_context(), [self = shared_from_this(), high_priority] {
+				self->wrap(&torrent::on_tracker_failure_reannounce, high_priority);
+			});
+	}
+
+	void torrent::on_tracker_failure_reannounce(bool const high_priority)
+	{
 		// announce to the next working tracker
 		// We may have changed state into checking by now, in which case we
 		// shouldn't keep trying to announce
-		if ((!m_abort && !is_paused() && state() != torrent_status::checking_files)
-			|| r.event == event_t::stopped)
-		{
-			// if the tracker that failed was high-priority, make the next attempt high priority as well
-			announce_with_tracker(r.event, bool(r.kind & tracker_request::high_priority));
-		}
+		if (!m_abort && !is_paused() && state() != torrent_status::checking_files)
+			announce_with_tracker(event_t::none, high_priority);
 		else
-		{
 			update_tracker_timer(aux::time_now32());
-		}
 	}
 
 #ifndef TORRENT_DISABLE_LOGGING
