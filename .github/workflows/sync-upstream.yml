@@ -48,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: upstream-sync
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     outputs:
@@ -156,6 +157,32 @@ jobs:
           KEEP_FORK_PATHS: .github/workflows tools/checking_benchmark.cpp
         run: bash .github/scripts/sync-conflict-pr.sh
 
+      # The bot push does not trigger the normal production build. Build and
+      # publish the compatible install first; that workflow then notifies qBittorrent.
+      - name: Dispatch canonical libtorrent build and security scans
+        if: steps.sync.outputs.published_sha != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const workflows = [
+              { workflow_id: 'custom-windows-fast.yml', inputs: { post_sync: 'true' } },
+              { workflow_id: 'codeql.yml' },
+              { workflow_id: 'supply-chain-audit.yml' }
+            ];
+            const results = await Promise.allSettled(workflows.map(workflow =>
+              github.rest.actions.createWorkflowDispatch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: 'custom/qbittorrent-2.1',
+                ...workflow
+              })
+            ));
+            const failed = results.flatMap((result, index) =>
+              result.status === 'rejected' ? [`${workflows[index].workflow_id}: ${result.reason}`] : []
+            );
+            if (failed.length) core.setFailed(failed.join('; '));
+
       - name: Summarize libtorrent sync
         env:
           SOURCE_HEAD: ${{ steps.sync.outputs.source_sha }}
@@ -172,6 +199,8 @@ jobs:
   dispatch-qbittorrent:
     name: Trigger qBittorrent upstream sync
     needs: sync
+    # Changed revisions are dispatched only after the canonical build succeeds.
+    if: needs.sync.outputs.changed != 'true'
     runs-on: ubuntu-latest
     environment: qbittorrent-sync
     permissions: {}
