@@ -20,6 +20,12 @@ see LICENSE file.
 #include "libtorrent/aux_/storage_utils.hpp" // for read_zeroes, move_storage
 #include "libtorrent/aux_/readwrite.hpp"
 
+#ifndef TORRENT_WINDOWS
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #if defined TORRENT_SIMULATE_SLOW_READ || defined TORRENT_SIMULATE_SLOW_WRITE
 #include <thread>
 #endif
@@ -427,11 +433,11 @@ posix_storage::~posix_storage()
 #endif
 
 #ifdef TORRENT_WINDOWS
-		FILE* f = ::_wfopen(convert_to_native_path_string(fn).c_str(), mode_str);
+		file_pointer f(::_wfopen(convert_to_native_path_string(fn).c_str(), mode_str));
 #else
-		FILE* f = std::fopen(fn.c_str(), mode_str);
+		file_pointer f(std::fopen(fn.c_str(), mode_str));
 #endif
-		if (f == nullptr)
+		if (!f)
 		{
 			ec.ec.assign(errno, generic_category());
 
@@ -461,15 +467,30 @@ posix_storage::~posix_storage()
 				}
 
 				// now that we've created the directories, try again
-				// and make sure we create the file this time ("r+") opens for
-				// reading and writing, but doesn't create the file. "w+" creates
-				// the file and truncates it
+				// and make sure we create the file this time.
 #ifdef TORRENT_WINDOWS
-				f = ::_wfopen(convert_to_native_path_string(fn).c_str(), L"wb+");
+				f = file_pointer(::_wfopen(convert_to_native_path_string(fn).c_str(), L"wb+"));
 #else
-				f = std::fopen(fn.c_str(), "wb+");
+				// Create with explicit permissions instead of relying on umask
+				// to prevent writes by other users. Do not truncate if another
+				// writer created the file since the initial open.
+				int const fd = ::open(fn.c_str(), O_RDWR | O_CREAT
+#ifdef O_CLOEXEC
+					| O_CLOEXEC
 #endif
-				if (f == nullptr)
+					, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+				if (fd >= 0)
+				{
+					f = file_pointer(::fdopen(fd, "rb+"));
+					if (!f)
+					{
+						int const error = errno;
+						::close(fd);
+						errno = error;
+					}
+				}
+#endif
+				if (!f)
 				{
 					ec.ec.assign(errno, generic_category());
 					ec.file(idx);
@@ -485,11 +506,9 @@ posix_storage::~posix_storage()
 			}
 		}
 
-		// Own the file before seeking so every error path closes it.
-		file_pointer file{f};
 		if (offset != 0)
 		{
-			if (portable_fseeko(file.file(), offset, SEEK_SET) != 0)
+			if (portable_fseeko(f.file(), offset, SEEK_SET) != 0)
 			{
 				ec.ec.assign(errno, generic_category());
 				ec.file(idx);
@@ -498,7 +517,7 @@ posix_storage::~posix_storage()
 			}
 		}
 
-		return file;
+		return f;
 	}
 
 	bool posix_storage::use_partfile(file_index_t const index) const
