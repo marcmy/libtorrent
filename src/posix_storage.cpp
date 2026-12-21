@@ -20,6 +20,12 @@ see LICENSE file.
 #include "libtorrent/aux_/storage_utils.hpp" // for read_zeroes, move_storage
 #include "libtorrent/aux_/readwrite.hpp"
 
+#ifndef TORRENT_WINDOWS
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #if defined TORRENT_SIMULATE_SLOW_READ || defined TORRENT_SIMULATE_SLOW_WRITE
 #include <thread>
 #endif
@@ -461,13 +467,28 @@ posix_storage::~posix_storage()
 				}
 
 				// now that we've created the directories, try again
-				// and make sure we create the file this time ("r+") opens for
-				// reading and writing, but doesn't create the file. "w+" creates
-				// the file and truncates it
+				// and make sure we create the file this time.
 #ifdef TORRENT_WINDOWS
 				f = file_pointer(::_wfopen(convert_to_native_path_string(fn).c_str(), L"wb+"));
 #else
-				f = file_pointer(std::fopen(fn.c_str(), "wb+"));
+				// Create with explicit permissions instead of relying on umask
+				// to prevent writes by other users. Do not truncate if another
+				// writer created the file since the initial open.
+				int const fd = ::open(fn.c_str(), O_RDWR | O_CREAT
+#ifdef O_CLOEXEC
+					| O_CLOEXEC
+#endif
+					, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH);
+				if (fd >= 0)
+				{
+					f = file_pointer(::fdopen(fd, "rb+"));
+					if (!f)
+					{
+						int const error = errno;
+						::close(fd);
+						errno = error;
+					}
+				}
 #endif
 				if (!f)
 				{

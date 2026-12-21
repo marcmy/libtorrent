@@ -361,6 +361,23 @@ TORRENT_TEST(find_last_clear_misc)
 	TEST_EQUAL(test4.find_last_clear(), 91);
 }
 
+TORRENT_TEST(find_last_clear_word_boundaries)
+{
+	for (int const size : {1, 31, 32, 33, 63, 64, 65, 96, 128})
+	{
+		bitfield bits(size, true);
+		TEST_EQUAL(bits.find_last_clear(), -1);
+		for (int i = 0; i < size; ++i)
+		{
+			bits.clear_bit(i);
+			TEST_EQUAL(bits.find_last_clear(), i);
+			bits.set_bit(i);
+		}
+		bits.clear_all();
+		TEST_EQUAL(bits.find_last_clear(), size - 1);
+	}
+}
+
 TORRENT_TEST(not_initialized)
 {
 	// check a not initialized empty bitfield

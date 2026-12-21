@@ -14,6 +14,7 @@ see LICENSE file.
 #include "libtorrent/config.hpp"
 #include "libtorrent/aux_/pool.hpp"
 #include "libtorrent/aux_/disk_job.hpp"
+#include <atomic>
 #include <mutex>
 #include <new> // for placement new
 
@@ -52,11 +53,11 @@ namespace aux {
 			};
 			T* const ptr = new (storage) T{std::move(j), std::move(stor)};
 			m_job_pool.set_next_size(100);
-			++m_jobs_in_use;
+			m_jobs_in_use.fetch_add(1, std::memory_order_relaxed);
 			if constexpr (std::is_same_v<JobType, job::read>)
-				++m_read_jobs;
+				m_read_jobs.fetch_add(1, std::memory_order_relaxed);
 			else if constexpr (std::is_same_v<JobType, job::write>)
-				++m_write_jobs;
+				m_write_jobs.fetch_add(1, std::memory_order_relaxed);
 
 			return ptr;
 		}
@@ -64,18 +65,18 @@ namespace aux {
 		void free_job(T* j);
 		void free_jobs(T** j, int num);
 
-		int jobs_in_use() const { return m_jobs_in_use; }
-		int read_jobs_in_use() const { return m_read_jobs; }
-		int write_jobs_in_use() const { return m_write_jobs; }
+		int jobs_in_use() const { return m_jobs_in_use.load(std::memory_order_relaxed); }
+		int read_jobs_in_use() const { return m_read_jobs.load(std::memory_order_relaxed); }
+		int write_jobs_in_use() const { return m_write_jobs.load(std::memory_order_relaxed); }
 
 	private:
 
 		// total number of in-use jobs
-		int m_jobs_in_use;
+		std::atomic<int> m_jobs_in_use;
 		// total number of in-use read jobs
-		int m_read_jobs;
+		std::atomic<int> m_read_jobs;
 		// total number of in-use write jobs
-		int m_write_jobs;
+		std::atomic<int> m_write_jobs;
 
 		std::mutex m_job_mutex;
 		aux::pool m_job_pool;
