@@ -2203,8 +2203,10 @@ bool is_i2p_torrent(add_torrent_params const& p)
 	{
 		aux::vector<std::string, file_index_t> links;
 #ifndef TORRENT_DISABLE_MUTABLE_TORRENTS
-		if (!m_torrent_file->similar_torrents().empty()
-			|| !m_torrent_file->collections().empty())
+		// SSL torrents don't share files with other torrents
+		if (!is_ssl_torrent()
+			&& (!m_torrent_file->similar_torrents().empty()
+				|| !m_torrent_file->collections().empty()))
 		{
 			resolve_links res(m_torrent_file);
 
@@ -2217,6 +2219,8 @@ bool is_i2p_torrent(add_torrent_params const& p)
 				// TODO: this could be optimized by looking up which files are
 				// complete and just look at those
 				if (!t->is_seed()) continue;
+				if (t->is_ssl_torrent())
+					continue;
 
 				auto ti = t->get_torrent_file();
 				res.match(*ti, filenames(ti->layout(), t->m_renamed_files), t->save_path());
@@ -2231,6 +2235,8 @@ bool is_i2p_torrent(add_torrent_params const& p)
 					// TODO: this could be optimized by looking up which files are
 					// complete and just look at those
 					if (!t->is_seed()) continue;
+					if (t->is_ssl_torrent())
+						continue;
 
 					auto ti = t->get_torrent_file();
 					res.match(*ti, filenames(ti->layout(), t->m_renamed_files), t->save_path());
@@ -4119,9 +4125,13 @@ bool is_i2p_torrent(add_torrent_params const& p)
 			{
 				if (!allow_i2p_peers() || r.i2pconn == nullptr)
 					continue;
-				// this is an i2p name, we need to use the SAM connection
-				// to do the name lookup
-				if (string_ends_with(i.hostname, ".i2p"))
+				// a b32 name encodes the destination hash, so the lookup can
+				// wait until we connect to the peer
+				if (auto const dest_hash = parse_b32_i2p(i.hostname))
+				{
+					add_i2p_peer(*dest_hash, peer_info::tracker, flags);
+				}
+				else if (string_ends_with(i.hostname, ".i2p"))
 				{
 					ADD_OUTSTANDING_ASYNC("torrent::on_i2p_resolve");
 					r.i2pconn->async_name_lookup(i.hostname.c_str(),
@@ -4138,9 +4148,6 @@ bool is_i2p_torrent(add_torrent_params const& p)
 				}
 				else
 				{
-					// TODO: the destination string should be base64 decoded and
-					// sha256 hashed to form the destination address and store
-					// that in the i2p_peer object directly
 					torrent_state st = get_peer_list_state();
 					need_peer_list();
 					if (m_peer_list->add_i2p_peer(i.hostname, peer_info::tracker, flags, &st))
@@ -5262,7 +5269,8 @@ bool trigger_announce(aux::session_interface& ses,
 			p->on_parole = false;
 			int trust_points = p->trust_points;
 			++trust_points;
-			if (trust_points > 8) trust_points = 8;
+			if (trust_points > 7)
+				trust_points = 7;
 			p->trust_points = trust_points;
 			if (p->connection)
 			{
@@ -5480,7 +5488,8 @@ bool trigger_announce(aux::session_interface& ses,
 			// allowed failed/passed ratio low.
 			trust_points -= 2;
 			++hashfails;
-			if (trust_points < -7) trust_points = -7;
+			if (trust_points < -8)
+				trust_points = -8;
 			p->trust_points = trust_points;
 			if (hashfails > 255) hashfails = 255;
 			p->hashfails = std::uint8_t(hashfails);
@@ -5489,8 +5498,7 @@ bool trigger_announce(aux::session_interface& ses,
 			// or this was the only peer that sent us this piece.
 			// if we have failed more than 3 pieces from this peer,
 			// don't trust it regardless.
-			if (p->trust_points <= -7
-				|| (known_bad_peer && allow_disconnect))
+			if (p->trust_points <= -8 || (known_bad_peer && allow_disconnect))
 			{
 				// we don't trust this peer anymore
 				// ban it.
@@ -8458,8 +8466,7 @@ namespace {
 			< settings().get_int(settings_pack::connections_limit) || ignore_limit);
 
 		TORRENT_ASSERT(target.address() == peerinfo->address());
-		TORRENT_ASSERT(!m_apply_ip_filter
-			|| !m_ip_filter
+		TORRENT_ASSERT(i2p || !m_apply_ip_filter || !m_ip_filter
 			|| (m_ip_filter->access(peerinfo->address()) & ip_filter::blocked) == 0);
 
 		// this is where we determine if we open a regular TCP connection
@@ -8944,8 +8951,12 @@ namespace {
 
 		m_has_incoming = true;
 
-		if (m_apply_ip_filter
-			&& m_ip_filter
+#if TORRENT_USE_I2P
+		bool const i2p = aux::is_i2p(p->get_socket());
+#else
+		bool const i2p = false;
+#endif
+		if (!i2p && m_apply_ip_filter && m_ip_filter
 			&& m_ip_filter->access(p->remote().address()) & ip_filter::blocked)
 		{
 			if (m_ses.alerts().should_post<peer_blocked_alert>())
@@ -12454,10 +12465,15 @@ namespace {
 		if (port <= 0 || port > 65535)
 			return false;
 
-		if (m_ses.get_port_filter().access(std::uint16_t(port)) & port_filter::blocked)
+#if TORRENT_USE_I2P
+		bool const i2p = p->is_i2p_addr;
+#else
+		bool const i2p = false;
+#endif
+		if (!i2p && m_ses.get_port_filter().access(std::uint16_t(port)) & port_filter::blocked)
 			return false;
 
-		if (settings().get_bool(settings_pack::no_connect_privileged_ports) && port < 1024)
+		if (!i2p && settings().get_bool(settings_pack::no_connect_privileged_ports) && port < 1024)
 			return false;
 
 		need_peer_list();
