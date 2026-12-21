@@ -2489,6 +2489,57 @@ TORRENT_TEST(iovec_copy_bufs)
 TORRENT_TEST(mmap_disk_io) { run_test<mmap_storage>(); }
 #endif
 TORRENT_TEST(posix_disk_io) { run_test<posix_storage>(); }
+
+#ifndef TORRENT_WINDOWS
+TORRENT_TEST(posix_storage_file_creation_permissions)
+{
+	std::string const test_path = complete("posix_file_permissions");
+	delete_dirs(test_path);
+	file_storage fs;
+	fs.add_file("test/data", 0x4000);
+	fs.set_piece_length(0x4000);
+	fs.set_num_pieces(1);
+
+	aux::vector<download_priority_t, file_index_t> priorities;
+	renamed_files rf;
+	storage_params p{
+		fs, rf, test_path, {}, storage_mode_sparse, priorities, sha1_hash{}, true, false};
+	posix_storage storage(p);
+	aux::session_settings set;
+	storage_error se;
+	storage.initialize(set, se);
+	TEST_CHECK(!se);
+
+	std::string const path = combine_path(test_path, "test/data");
+	TEST_CHECK(!exists(path));
+	std::array<char, 2> const data{{'a', 'b'}};
+	{
+		// A permissive umask must not make a newly downloaded file world-writable.
+		mode_t const old_mask = ::umask(0);
+		auto const restore_mask = aux::scope_end([old_mask] { ::umask(old_mask); });
+		TEST_EQUAL(storage.write(set, data, 0_piece, 0, se), int(data.size()));
+	}
+	TEST_CHECK(!se);
+
+	struct stat st{};
+	TEST_EQUAL(::stat(path.c_str(), &st), 0);
+	TEST_CHECK((st.st_mode & S_IWOTH) == 0);
+	TEST_CHECK((st.st_mode & S_IWUSR) != 0);
+
+	// Reopening an existing file must not change its permissions or truncate it.
+	TEST_EQUAL(::chmod(path.c_str(), S_IRUSR | S_IWUSR), 0);
+	std::array<char, 1> const replacement{{'c'}};
+	TEST_EQUAL(storage.write(set, replacement, 0_piece, 1, se), 1);
+	TEST_CHECK(!se);
+	TEST_EQUAL(::stat(path.c_str(), &st), 0);
+	TEST_EQUAL(st.st_mode & 0777, S_IRUSR | S_IWUSR);
+	std::array<char, 2> readback{};
+	TEST_EQUAL(storage.read(set, readback, 0_piece, 0, se), int(readback.size()));
+	TEST_CHECK(!se);
+	TEST_EQUAL(readback[0], 'a');
+	TEST_EQUAL(readback[1], 'c');
+}
+#endif
 TORRENT_TEST(pread_disk_io) { run_test<pread_storage>(); }
 
 namespace {
