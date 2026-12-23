@@ -1079,10 +1079,13 @@ namespace libtorrent::aux {
 		// must not overwrite a listen port we already hold, since any peer or
 		// DHT node could otherwise poison the port of every peer in the
 		// swarm. Once we have given up on the port we hold there is nothing
-		// left to poison, so any source may replace it
+		// left to poison, so any source may replace it. While connected, only
+		// the peer itself (via its extension handshake) may change the port,
+		// other sources are applied once the connection is gone
 		bool const gave_up = int(p->failcount) >= m_max_failcount;
 		bool const untrusted = bool(src & (peer_info::pex | peer_info::dht));
-		if (!p->connectable || !untrusted || gave_up)
+		bool const confirmed = p->connection && p->connectable;
+		if (!confirmed && (!p->connectable || !untrusted || gave_up))
 		{
 			// the failures were against the old port
 			if (gave_up && p->port != remote.port())
@@ -1477,8 +1480,13 @@ namespace libtorrent::aux {
 			, [c](torrent_peer const* p)
 			{
 				TORRENT_ASSERT(p->in_use);
-				return p->connection == c
-					|| (p->ip() == c->remote() && p->connectable);
+				if (p->connection == c)
+					return true;
+#if TORRENT_USE_I2P
+				if (p->is_i2p_addr)
+					return false;
+#endif
+				return p->ip() == c->remote() && p->connectable;
 			});
 	}
 #endif

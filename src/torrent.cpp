@@ -1289,6 +1289,9 @@ bool is_i2p_torrent(add_torrent_params const& p)
 		m_checking_piece = piece_index_t(0);
 		m_progress_ppm = 0;
 		set_have_all(false);
+#ifndef TORRENT_DISABLE_STREAMING
+		clear_time_critical();
+#endif
 		update_gauge();
 		pause();
 	}
@@ -6023,6 +6026,8 @@ bool trigger_announce(aux::session_interface& ses,
 			post(m_ses.get_context(), [self] { self->wrap(&torrent::cancel_non_critical); });
 		}
 
+		need_picker();
+
 		for (auto i = m_time_critical_pieces.begin()
 			, end(m_time_critical_pieces.end()); i != end; ++i)
 		{
@@ -6052,8 +6057,6 @@ bool trigger_announce(aux::session_interface& ses,
 			}
 			return;
 		}
-
-		need_picker();
 
 		time_critical_piece p;
 		p.first_requested = min_time();
@@ -8839,10 +8842,15 @@ namespace {
 		// a peer's protocol_v2 flag can be set speculatively before metadata
 		// is valid, since a magnet link's info-hash doesn't establish
 		// whether the torrent has a v2 info hash
-		if (!m_info_hash.has_v2() && m_peer_list)
+		if (!m_info_hash.has_v2())
 		{
-			for (auto* pp : *m_peer_list)
-				pp->protocol_v2 = false;
+			if (m_peer_list)
+			{
+				for (auto* pp : *m_peer_list)
+					pp->protocol_v2 = false;
+			}
+			for (auto* pc : m_connections)
+				pc->set_protocol_v2(false);
 		}
 
 		m_size_on_disk = m_torrent_file->layout().size_on_disk();
