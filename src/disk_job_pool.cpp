@@ -42,9 +42,9 @@ namespace aux {
 		job_action_t const type = j->get_type();
 		j->~T();
 		std::lock_guard<std::mutex> l(m_job_mutex);
-		if (type == job_action_t::read) --m_read_jobs;
-		else if (type == job_action_t::write) --m_write_jobs;
-		--m_jobs_in_use;
+		if (type == job_action_t::read) m_read_jobs.fetch_sub(1, std::memory_order_relaxed);
+		else if (type == job_action_t::write) m_write_jobs.fetch_sub(1, std::memory_order_relaxed);
+		m_jobs_in_use.fetch_sub(1, std::memory_order_relaxed);
 		m_job_pool.free(j);
 	}
 
@@ -64,9 +64,9 @@ namespace aux {
 		}
 
 		std::lock_guard<std::mutex> l(m_job_mutex);
-		m_read_jobs -= read_jobs;
-		m_write_jobs -= write_jobs;
-		m_jobs_in_use -= num;
+		m_read_jobs.fetch_sub(read_jobs, std::memory_order_relaxed);
+		m_write_jobs.fetch_sub(write_jobs, std::memory_order_relaxed);
+		m_jobs_in_use.fetch_sub(num, std::memory_order_relaxed);
 		for (int i = 0; i < num; ++i)
 			m_job_pool.free(j[i]);
 	}
