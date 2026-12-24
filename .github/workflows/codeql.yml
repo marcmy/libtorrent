@@ -3,9 +3,8 @@ name: "CodeQL"
 on:
   workflow_dispatch:
   push:
-    paths-ignore:
-      - '.github/coverity-triage.md'
-    branches: [ custom/qbittorrent-2.1, master ]
+    # Validation refs always need real checks, even for documentation-only updates.
+    branches: [ custom/qbittorrent-2.1, master, 'sync/validated/**' ]
   pull_request:
     paths-ignore:
       - '.github/coverity-triage.md'
