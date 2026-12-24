@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - custom/qbittorrent-2.1
+      - 'sync/validated/**'
   schedule:
     # Every Monday at 07:23 UTC
     - cron: "23 7 * * 1"
@@ -61,7 +62,7 @@ jobs:
 
   zizmor-pr:
     name: Audit GitHub Actions
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/sync/validated/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -71,6 +72,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test validated upstream publishing
+        run: python3 -m unittest discover -s .github/scripts -p test_publish_validated_sync.py
       - name: Annotate workflow security findings
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:

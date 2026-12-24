@@ -47,7 +47,9 @@ jobs:
     name: Merge libtorrent RC_2_1
     runs-on: ubuntu-latest
     environment: upstream-sync
+    timeout-minutes: 65
     permissions:
+      checks: read
       actions: write
       contents: write
       pull-requests: write
@@ -76,6 +78,11 @@ jobs:
       - name: Merge upstream while preserving fork workflows
         id: sync
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          FORK_BRANCH: custom/qbittorrent-2.1
         run: |
           set -euo pipefail
 
@@ -136,8 +143,10 @@ jobs:
             fi
 
             git commit --no-edit
-            git push origin HEAD:refs/heads/custom/qbittorrent-2.1
-            echo "published_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            # Run the trusted base revision of the publisher, not upstream code.
+            git show "$original_head:.github/scripts/publish_validated_sync.py" > "$RUNNER_TEMP/publish_validated_sync.py"
+            published_sha="$(python3 "$RUNNER_TEMP/publish_validated_sync.py" "$original_head" "$source_sha")"
+            echo "published_sha=$published_sha" >> "$GITHUB_OUTPUT"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
