@@ -1945,10 +1945,15 @@ bool is_i2p_torrent(add_torrent_params const& p)
 
 		// the verification function verifies the distinguished name
 		// of a peer certificate to make sure it matches the info-hash
-		// of the torrent, or that it's a "star-cert"
+		// of the torrent, or that it's a "star-cert". The context is shared
+		// with tracker requests, which may outlive the torrent
+		TORRENT_ASSERT(!weak_from_this().expired());
 		ctx->set_verify_callback(
-				std::bind(&torrent::verify_peer_cert, this, _1, _2)
-				, ec);
+			[weak_self = weak_from_this()](bool const preverified, ssl::verify_context& vctx) {
+				auto self = weak_self.lock();
+				return self && self->verify_peer_cert(preverified, vctx);
+			},
+			ec);
 		if (ec)
 		{
 			set_error(ec, torrent_status::error_file_ssl_ctx);
@@ -6952,8 +6957,8 @@ bool trigger_announce(aux::session_interface& ses,
 			return;
 		}
 
-		// abort() released m_rtc_signaling, don't recreate it
-		if (m_abort)
+		// abort() and do_pause() released m_rtc_signaling, don't recreate it
+		if (!rtc_accepts_peers())
 		{
 			handler(boost::asio::error::operation_aborted, {});
 			return;
@@ -6963,9 +6968,12 @@ bool trigger_announce(aux::session_interface& ses,
 		if (!m_rtc_signaling)
 		{
 			TORRENT_ASSERT(count > 0);
-			m_rtc_signaling = std::make_shared<aux::rtc_signaling>(m_ses.get_context()
-				, this
-				, std::bind(&torrent::on_rtc_stream, this, _1));
+			m_rtc_signaling = std::make_shared<aux::rtc_signaling>(m_ses.get_context(),
+				weak_from_this(),
+				[weak_self = weak_from_this()](aux::rtc_stream_init init) {
+					if (auto const self = weak_self.lock())
+						self->on_rtc_stream(std::move(init));
+				});
 		}
 
 		m_rtc_signaling->generate_offers(count, std::move(handler));
@@ -6982,33 +6990,36 @@ bool trigger_announce(aux::session_interface& ses,
 		return allow_clearnet_peers();
 	}
 
+	bool torrent::rtc_accepts_peers() const
+	{
+		// WebRTC peers bypass incoming_connection() and attach_to_torrent(),
+		// which enforce this for other peers
+		return !m_abort && !is_paused() && !m_graceful_pause_mode;
+	}
+
 	void torrent::on_rtc_offer(aux::rtc_offer const& offer)
 	{
-		if (!rtc_allowed())
+		if (!rtc_allowed() || !rtc_accepts_peers())
 			return;
-		if (m_abort)
-			return;
-		TORRENT_ASSERT(m_rtc_signaling);
-		if(m_rtc_signaling) m_rtc_signaling->process_offer(offer);
+		// do_pause() may have released m_rtc_signaling, the tracker can
+		// still relay to us before we announce new offers
+		if (m_rtc_signaling)
+			m_rtc_signaling->process_offer(offer);
 	}
 
 	void torrent::on_rtc_answer(aux::rtc_answer const& answer)
 	{
-		if (!rtc_allowed())
+		if (!rtc_allowed() || !rtc_accepts_peers())
 			return;
-		if (m_abort)
-			return;
-		TORRENT_ASSERT(m_rtc_signaling);
-		if(m_rtc_signaling) m_rtc_signaling->process_answer(answer);
+		if (m_rtc_signaling)
+			m_rtc_signaling->process_answer(answer);
 	}
 
 	void torrent::on_rtc_stream(aux::rtc_stream_init stream_init)
 	{
 		// the torrent may have become an SSL torrent while the data channel
-		// was negotiated
-		if (!rtc_allowed())
-			return;
-		if (m_abort)
+		// was negotiated, or been paused
+		if (!rtc_allowed() || !rtc_accepts_peers())
 			return;
 		aux::socket_type s(aux::rtc_stream(m_ses.get_context(), stream_init));
 
@@ -10745,6 +10756,16 @@ namespace {
 		// regardless of whether an extension below defers the rest of the
 		// pause handling
 		update_state_timers();
+
+#if TORRENT_USE_RTC
+		// offers still gathering would otherwise be announced after our
+		// stopped event
+		if (m_rtc_signaling)
+		{
+			m_rtc_signaling->close();
+			m_rtc_signaling.reset();
+		}
+#endif
 
 		// this torrent may be about to consider itself inactive. If so, we want
 		// to prevent it from doing so, since it's being paused unconditionally
