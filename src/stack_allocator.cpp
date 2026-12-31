@@ -10,13 +10,33 @@ see LICENSE file.
 
 #include "libtorrent/aux_/stack_allocator.hpp"
 #include <cstdarg> // for va_list, va_copy, va_end
+#include <limits>
 
 namespace libtorrent::aux {
+
+	namespace {
+		constexpr auto max_storage_size = static_cast<std::size_t>((std::numeric_limits<int>::max)());
+
+		// Keep the existing strict limit, but check the offset before subtracting.
+		constexpr bool fits_storage(std::size_t const offset, std::size_t const size)
+		{
+			return offset < max_storage_size && size < max_storage_size - offset;
+		}
+
+		// Check the boundary arithmetic without allocating gigabytes of memory.
+		static_assert(fits_storage(0, max_storage_size - 1));
+		static_assert(!fits_storage(0, max_storage_size));
+		static_assert(!fits_storage(0, max_storage_size + 1));
+		static_assert(!fits_storage(max_storage_size + 1, 1));
+		static_assert(fits_storage(max_storage_size - 2, 1));
+		static_assert(!fits_storage(max_storage_size - 1, 1));
+		static_assert(!fits_storage(1, (std::numeric_limits<std::size_t>::max)()));
+	}
 
 	allocation_slot stack_allocator::copy_string(string_view str)
 	{
 		auto const ret = m_storage.size();
-		if (std::numeric_limits<int>::max() - str.size() <= ret)
+		if (!fits_storage(ret, str.size()))
 			return {};
 		m_storage.resize(ret + str.size() + 1);
 		std::memcpy(&m_storage[ret], str.data(), str.size());
@@ -28,7 +48,7 @@ namespace libtorrent::aux {
 	{
 		auto const ret = m_storage.size();
 		auto const len = std::strlen(str);
-		if (std::numeric_limits<int>::max() - len <= ret)
+		if (!fits_storage(ret, len))
 			return {};
 		m_storage.resize(ret + len + 1);
 		std::memcpy(&m_storage[ret], str, len);
@@ -43,8 +63,11 @@ namespace libtorrent::aux {
 
 		for(;;)
 		{
-			if (std::numeric_limits<int>::max() - len <= pos)
+			if (!fits_storage(pos, len))
+			{
+				m_storage.resize(pos);
 				return {};
+			}
 
 			m_storage.resize(pos + len + 1);
 
@@ -84,10 +107,10 @@ namespace libtorrent::aux {
 	allocation_slot stack_allocator::copy_buffer(span<char const> buf)
 	{
 		auto const ret = m_storage.size();
+		if (buf.size() < 1) return {};
 		auto const size = numeric_cast<std::size_t>(buf.size());
-		if (size < 1) return {};
 
-		if (std::numeric_limits<int>::max() - size <= ret)
+		if (!fits_storage(ret, size))
 			return {};
 		m_storage.resize(ret + size);
 		std::memcpy(&m_storage[ret], buf.data(), numeric_cast<std::size_t>(size));
@@ -98,7 +121,7 @@ namespace libtorrent::aux {
 	{
 		if (bytes < 1) return {};
 		auto const ret = m_storage.size();
-		if (std::numeric_limits<int>::max() - static_cast<std::size_t>(bytes) <= ret)
+		if (!fits_storage(ret, static_cast<std::size_t>(bytes)))
 			return {};
 		m_storage.resize(ret + numeric_cast<std::size_t>(bytes));
 		return allocation_slot(ret);

@@ -427,15 +427,15 @@ namespace {
 
 	char const* name_for_setting(int s)
 	{
-		switch (s & settings_pack::type_mask)
-		{
-			case settings_pack::string_type_base:
-				return str_settings[s - settings_pack::string_type_base].name;
-			case settings_pack::int_type_base:
-				return int_settings[s - settings_pack::int_type_base].name;
-			case settings_pack::bool_type_base:
-				return bool_settings[s - settings_pack::bool_type_base].name;
-		}
+		if (s >= settings_pack::string_type_base
+			&& s < settings_pack::string_type_base + settings_pack::num_string_settings)
+			return str_settings[s - settings_pack::string_type_base].name;
+		if (s >= settings_pack::int_type_base
+			&& s < settings_pack::int_type_base + settings_pack::num_int_settings)
+			return int_settings[s - settings_pack::int_type_base].name;
+		if (s >= settings_pack::bool_type_base
+			&& s < settings_pack::bool_type_base + settings_pack::num_bool_settings)
+			return bool_settings[s - settings_pack::bool_type_base].name;
 		return "";
 	}
 

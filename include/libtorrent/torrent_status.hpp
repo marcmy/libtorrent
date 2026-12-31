@@ -167,7 +167,7 @@ TORRENT_VERSION_NAMESPACE_4
 #if TORRENT_ABI_VERSION == 1
 		// the time the tracker want us to wait until we announce ourself
 		// again the next time.
-		TORRENT_DEPRECATED time_duration announce_interval;
+		TORRENT_DEPRECATED time_duration announce_interval = seconds{0};
 #endif
 
 		// the URL of the last working tracker. If no tracker request has
@@ -568,9 +568,9 @@ TORRENT_VERSION_NAMESPACE_4
 		// seeding means all files/pieces were downloaded and available to
 		// peers. Being available to peers does not imply there are other peers
 		// asking for the payload.
-		seconds active_duration;
-		seconds finished_duration;
-		seconds seeding_duration;
+		seconds active_duration = seconds{0};
+		seconds finished_duration = seconds{0};
+		seconds seeding_duration = seconds{0};
 
 		// reflects several of the torrent's flags. For more
 		// information, see ``torrent_handle::flags()``.

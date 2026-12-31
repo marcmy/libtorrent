@@ -77,6 +77,15 @@ namespace libtorrent::aux {
 	int preadv_all(
 		handle_type handle, span<span<char> const> bufs, std::int64_t file_offset, error_code& ec);
 
+#ifdef TORRENT_WINDOWS
+	// returns true if the file is compressed by the Windows Overlay Filter (WOF,
+	// "compact /exe") and already contains ``bufs`` at ``file_offset``. Opening
+	// such a file for writing decompresses all of it, even if nothing is written,
+	// so a write that wouldn't change it should be skipped.
+	bool wof_file_has_data(
+		handle_type handle, span<span<char const> const> bufs, std::int64_t file_offset);
+#endif
+
 	void advise_dont_need(handle_type handle, std::int64_t offset, std::int64_t len);
 	void sync_file(handle_type handle, std::int64_t offset, std::int64_t len);
 

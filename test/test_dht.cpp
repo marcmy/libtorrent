@@ -60,6 +60,24 @@ using namespace std::placeholders;
 using namespace std::string_literals;
 using namespace std::chrono_literals;
 
+TORRENT_TEST(dht_item_initialization)
+{
+	dht::item const empty;
+	dht::item const immutable{entry("value")};
+	public_key const zero_key{};
+	signature const zero_sig{};
+	dht::item const mutable_item{zero_key, {}};
+
+	TEST_CHECK(empty.pk() == zero_key);
+	TEST_CHECK(empty.sig() == zero_sig);
+	TEST_CHECK(immutable.pk() == zero_key);
+	TEST_CHECK(immutable.sig() == zero_sig);
+	TEST_CHECK(mutable_item.sig() == zero_sig);
+	TEST_CHECK(!immutable.is_mutable());
+	TEST_CHECK(mutable_item.is_mutable());
+}
+
+
 namespace {
 
 void get_test_keypair(public_key& pk, secret_key& sk)

@@ -120,6 +120,19 @@ TORRENT_TEST(test_name)
 	TEST_EQUAL(setting_by_name("peer_tos"), settings_pack::peer_dscp); \
 }
 
+TORRENT_TEST(invalid_setting_name)
+{
+	TEST_EQUAL(std::string(name_for_setting(-1)), "");
+	TEST_EQUAL(std::string(name_for_setting(settings_pack::string_type_base
+		+ settings_pack::num_string_settings)), "");
+	TEST_EQUAL(std::string(name_for_setting(settings_pack::int_type_base
+		+ settings_pack::num_int_settings)), "");
+	TEST_EQUAL(std::string(name_for_setting(settings_pack::bool_type_base
+		+ settings_pack::num_bool_settings)), "");
+	TEST_EQUAL(std::string(name_for_setting(settings_pack::choking_algorithm + 0x10000)), "");
+	TEST_EQUAL(std::string(name_for_setting(0xc000)), "");
+}
+
 TORRENT_TEST(clear)
 {
 	settings_pack pack;
