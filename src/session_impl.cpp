@@ -3632,7 +3632,7 @@ retry:
 		if (connection_limit_factor == 0) connection_limit_factor = 100;
 
 		std::int64_t limit = m_settings.get_int(settings_pack::connections_limit);
-		limit = limit * 100 / connection_limit_factor;
+		limit = limit * connection_limit_factor / 100;
 
 		// don't allow more connections than the max setting
 		// weighed by the peer class' setting
@@ -6567,6 +6567,9 @@ retry:
 		};
 
 		m_dht->start(cb);
+
+		// the timer is not re-armed while the DHT is disabled
+		update_dht_announce_interval();
 	}
 
 	void session_impl::stop_dht()
@@ -7480,7 +7483,8 @@ retry:
 	{
 		INVARIANT_CHECK;
 
-		if (m_ip_notifier) return;
+		if (m_abort || m_ip_notifier)
+			return;
 
 		m_ip_notifier = create_ip_notifier(m_io_context);
 		m_ip_notifier->async_wait([this](error_code const& e)
@@ -7587,7 +7591,8 @@ retry:
 		if (!m_ip_notifier) return;
 
 		m_ip_notifier->cancel();
-		m_ip_notifier.reset();
+		// notifications posted before cancel() returned still reference the notifier
+		post(m_io_context, [n = std::move(m_ip_notifier)] {});
 	}
 
 	void session_impl::stop_lsd()
